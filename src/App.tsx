@@ -1,0 +1,1496 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnalyticsView } from "./components/AnalyticsView";
+import { ArenaView } from "./components/ArenaView";
+import { BeastsView } from "./components/BeastsView";
+import { HomeView } from "./components/HomeView";
+import { MissionView } from "./components/MissionView";
+import { SeatDetailModal } from "./components/SeatDetailModal";
+import { TopBar } from "./components/TopBar";
+import { VaultView } from "./components/VaultView";
+import { WalletModal } from "./components/WalletModal";
+import {
+  DUNGEON_META,
+  EMPTY_WALLET,
+  INITIAL_BEASTS,
+  INITIAL_GAS,
+  INITIAL_OWNED_GAMES,
+  INITIAL_RUNS,
+  INITIAL_SEATS,
+  INITIAL_STRATEGY,
+  INITIAL_SURVIVING_RETURNS,
+  INITIAL_WALLET,
+  RISK_PROFILE_PRESETS,
+  mergeStrategyConfig,
+} from "./data/mockState";
+import {
+  classifyGasStatus,
+  deployAutomationAccount,
+  fetchAllHeldGameTokenIds,
+  fetchHeldBeastTokenIds,
+  fetchLiveGas,
+  fetchStrkBalance,
+  isAccountDeployed,
+  resolveLootSurvivorGameAccount,
+  returnGameNfts,
+  scanOwnedGameNfts,
+  sweepAllBeasts,
+  verifyDestinationAddress,
+  withdrawAllAssets,
+} from "./lib/starknetClient";
+import {
+  connectEvmAndDerive,
+  connectStarknetAndCreate,
+  type DiscoveredEvmWallet,
+} from "./lib/walletAuth";
+import { gameKey } from "./lib/contracts";
+import type {
+  QueuedMissionGame,
+  RunnerWorkerCommand,
+  RunnerWorkerEvent,
+} from "./lib/liveRunner";
+import { WakeLockController } from "./lib/wakeLock";
+import {
+  clearSession,
+  decryptSessionBackup,
+  encryptSessionBackup,
+  loadHistory,
+  loadSession,
+  loadStrategy,
+  saveHistory,
+  saveSession,
+  saveStrategy,
+  type PersistedHistory,
+  type StoredAutomationSession,
+} from "./lib/walletStorage";
+import type {
+  BeastRecord,
+  DungeonMode,
+  GasTelemetry,
+  MissionType,
+  ModePolicyParams,
+  NavTab,
+  OwnedGameToken,
+  RiskProfileId,
+  RunRecord,
+  SeatState,
+  StrategyConfig,
+  SurvivingRunToken,
+  WalletProfile,
+} from "./types/agent";
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<NavTab>("home");
+  const [useMockData, setUseMockData] = useState(false);
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [walletModalBusy, setWalletModalBusy] = useState<string | null>(null);
+  const [walletModalError, setWalletModalError] = useState<string | null>(null);
+  const [vaultBusy, setVaultBusy] = useState<string | null>(null);
+  const [scanningGames, setScanningGames] = useState(false);
+  const [inspectedSeat, setInspectedSeat] = useState<SeatState | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [runnerActive, setRunnerActive] = useState(true);
+  const [mockWallet, setMockWallet] = useState<WalletProfile>(INITIAL_WALLET);
+  const [storedSession, setStoredSession] = useState<StoredAutomationSession | null>(null);
+  const [liveWallet, setLiveWallet] = useState<WalletProfile>(EMPTY_WALLET);
+  const [liveOwnedGames, setLiveOwnedGames] = useState<OwnedGameToken[]>([]);
+  const [liveAllHeldGameIds, setLiveAllHeldGameIds] = useState<string[]>([]);
+  const [liveHeldBeastCount, setLiveHeldBeastCount] = useState(0);
+  const [liveSeats, setLiveSeats] = useState<SeatState[]>([]);
+  const [liveRuns, setLiveRuns] = useState<RunRecord[]>([]);
+  const [liveBeasts, setLiveBeasts] = useState<BeastRecord[]>([]);
+  const [liveSurvivingReturns, setLiveSurvivingReturns] = useState<SurvivingRunToken[]>([]);
+  const [liveFinishedGameIds, setLiveFinishedGameIds] = useState<string[]>([]);
+  const [liveRunnerRunning, setLiveRunnerRunning] = useState(false);
+  const [liveRunnerPaused, setLiveRunnerPaused] = useState(false);
+  const [liveStatusLine, setLiveStatusLine] = useState<string | null>(null);
+  const [liveSessionStats, setLiveSessionStats] = useState({
+    scheduledTotal: 0,
+    completed: 0,
+    returned: 0,
+    died: 0,
+    completedSpentStrk: 0,
+    beastsCaptured: 0,
+  });
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+
+  const workerRef = useRef<Worker | null>(null);
+  const wakeLockRef = useRef<WakeLockController | null>(null);
+  const sessionRef = useRef<StoredAutomationSession | null>(null);
+  const rpcRef = useRef<string>(INITIAL_STRATEGY.customRpcUrl);
+
+  const [gas, setGas] = useState<GasTelemetry>(INITIAL_GAS);
+  const [strategy, setStrategy] = useState<StrategyConfig>(INITIAL_STRATEGY);
+  const [strategyHydrated, setStrategyHydrated] = useState(false);
+  const [mockSeats, setMockSeats] = useState<SeatState[]>(INITIAL_SEATS);
+  const [mockOwnedGames, setMockOwnedGames] = useState<OwnedGameToken[]>(INITIAL_OWNED_GAMES);
+  const [mockSurvivingReturns, setMockSurvivingReturns] =
+    useState<SurvivingRunToken[]>(INITIAL_SURVIVING_RETURNS);
+  const [mockBeasts, setMockBeasts] = useState<BeastRecord[]>(INITIAL_BEASTS);
+  const [mockRuns, setMockRuns] = useState<RunRecord[]>(INITIAL_RUNS);
+
+  const visibleLiveOwnedGames = useMemo(() => {
+    if (liveFinishedGameIds.length === 0) return liveOwnedGames;
+    const finishedSet = new Set(liveFinishedGameIds);
+    return liveOwnedGames.filter((g) => !g.rawId || !finishedSet.has(g.rawId));
+  }, [liveOwnedGames, liveFinishedGameIds]);
+
+  const wallet = useMockData ? mockWallet : liveWallet;
+  const seats = useMockData ? mockSeats : liveSeats;
+  const ownedGames = useMockData ? mockOwnedGames : visibleLiveOwnedGames;
+  const survivingReturns = useMockData ? mockSurvivingReturns : liveSurvivingReturns;
+  const beasts = useMockData ? mockBeasts : liveBeasts;
+  const runs = useMockData ? mockRuns : liveRuns;
+  const heldBeastsCount = useMockData
+    ? mockBeasts.filter((b) => b.status === "held").length
+    : liveHeldBeastCount;
+  const totalHeldGamesCount = useMockData
+    ? mockOwnedGames.length
+    : liveAllHeldGameIds.length;
+
+  function extractErrorMessage(err: unknown, fallback: string): string {
+    if (err instanceof Error && err.message) return err.message;
+    if (typeof err === "object" && err !== null && "message" in err) {
+      const msg = (err as { message?: unknown }).message;
+      if (typeof msg === "string" && msg.trim()) return msg;
+    }
+    return fallback;
+  }
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3600);
+  }, []);
+
+  const refreshLiveChainState = useCallback(
+    async (session: StoredAutomationSession, rpcUrl: string) => {
+      const [deployed, strkRes, beastIds, allGameIds, scannedGames, destCheck] = await Promise.all([
+        isAccountDeployed(rpcUrl, session.automationAddress).catch(() => false),
+        fetchStrkBalance(rpcUrl, session.automationAddress).catch(() => ({
+          wei: 0n,
+          strk: 0,
+        })),
+        fetchHeldBeastTokenIds(rpcUrl, session.automationAddress).catch(() => [] as bigint[]),
+        fetchAllHeldGameTokenIds(rpcUrl, session.automationAddress).catch(() => null),
+        scanOwnedGameNfts(rpcUrl, session.automationAddress).catch(() => null),
+        session.destinationAddress
+          ? verifyDestinationAddress(
+              rpcUrl,
+              session.destinationAddress,
+              session.signerType === "evm" ? session.signerAddress : undefined
+            ).catch(() => ({
+              normalized: session.destinationAddress,
+              status: session.destinationStatus,
+            }))
+          : session.signerType === "evm"
+            ? resolveLootSurvivorGameAccount(rpcUrl, session.signerAddress)
+                .then((resolved) =>
+                  resolved
+                    ? { normalized: resolved.address, status: resolved.status }
+                    : { normalized: "", status: "empty" as const }
+                )
+                .catch(() => ({ normalized: "", status: "empty" as const }))
+            : Promise.resolve({ normalized: "", status: "empty" as const }),
+      ]);
+
+      setLiveHeldBeastCount(beastIds.length);
+      if (allGameIds !== null) {
+        setLiveAllHeldGameIds(allGameIds);
+      }
+      if (scannedGames !== null) {
+        setLiveOwnedGames((prev) => {
+          const prevMap = new Map(prev.map((g) => [g.rawId ?? String(g.tokenId), g]));
+          return scannedGames.map((g) => {
+            const old = prevMap.get(g.rawId ?? String(g.tokenId));
+            return {
+              ...g,
+              selected: old?.selected ?? false,
+              missionOverride: old?.missionOverride,
+              targetLevelOverride: old?.targetLevelOverride,
+            };
+          });
+        });
+      }
+
+      const nextDest = destCheck.normalized ?? session.destinationAddress;
+      const nextStatus = destCheck.status;
+      setLiveWallet((prev) => ({
+        ...prev,
+        connected: true,
+        signerType: session.signerType,
+        signerProvider: session.signerProvider,
+        signerAddress: session.signerAddress,
+        destinationAddress: nextDest,
+        destinationStatus: nextStatus,
+        burnerAddress: session.automationAddress,
+        burnerDeployed: deployed,
+        strkBalance: strkRes.strk,
+      }));
+
+      if (nextStatus !== session.destinationStatus || nextDest !== session.destinationAddress) {
+        const updated: StoredAutomationSession = {
+          ...session,
+          destinationAddress: nextDest,
+          destinationStatus: nextStatus,
+        };
+        setStoredSession(updated);
+        saveSession(updated).catch(() => undefined);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    sessionRef.current = storedSession;
+    rpcRef.current = strategy.customRpcUrl;
+  }, [storedSession, strategy.customRpcUrl]);
+
+  // Restore persisted strategy & IndexedDB session on mount
+  useEffect(() => {
+    let active = true;
+    loadStrategy()
+      .then((saved) => {
+        if (!active) return;
+        if (saved) setStrategy(mergeStrategyConfig(saved));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setStrategyHydrated(true);
+      });
+
+    loadSession()
+      .then((session) => {
+        if (!active || !session) return;
+        setStoredSession(session);
+        setUseMockData(false);
+        setLiveWallet({
+          connected: true,
+          signerType: session.signerType,
+          signerProvider: session.signerProvider,
+          signerAddress: session.signerAddress,
+          destinationAddress: session.destinationAddress,
+          destinationStatus: session.destinationStatus,
+          burnerAddress: session.automationAddress,
+          burnerDeployed: false,
+          strkBalance: 0,
+          wakeLockEnabled: false,
+          backupExported: false,
+        });
+        loadHistory(session.automationAddress)
+          .then((hist) => {
+            if (!active || !hist) return;
+            setLiveRuns(hist.runs ?? []);
+            setLiveBeasts(hist.beasts ?? []);
+            setLiveFinishedGameIds(hist.finishedGameIds ?? []);
+            setLiveSurvivingReturns(hist.survivingReturns ?? []);
+          })
+          .catch(() => undefined);
+        refreshLiveChainState(session, INITIAL_STRATEGY.customRpcUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [refreshLiveChainState]);
+
+  // Persist strategy edits cleanly after initial load
+  useEffect(() => {
+    if (!strategyHydrated) return;
+    saveStrategy(strategy).catch(() => undefined);
+    if (liveRunnerRunning && workerRef.current) {
+      const cmd: RunnerWorkerCommand = { type: "updateStrategy", strategy };
+      workerRef.current.postMessage(cmd);
+    }
+  }, [strategy, strategyHydrated, liveRunnerRunning]);
+
+  // Persist live history in IndexedDB whenever runs/beasts/finished/surviving change
+  useEffect(() => {
+    const addr = storedSession?.automationAddress;
+    if (!addr) return;
+    const payload: PersistedHistory = {
+      runs: liveRuns,
+      beasts: liveBeasts,
+      finishedGameIds: liveFinishedGameIds,
+      survivingReturns: liveSurvivingReturns,
+    };
+    saveHistory(addr, payload).catch(() => undefined);
+  }, [
+    storedSession?.automationAddress,
+    liveRuns,
+    liveBeasts,
+    liveFinishedGameIds,
+    liveSurvivingReturns,
+  ]);
+
+  // Keep Screen Wake Lock active while live runner is running unpaused
+  useEffect(() => {
+    const ctrl = new WakeLockController((active) => {
+      setWakeLockActive(active);
+      setLiveWallet((w) => ({ ...w, wakeLockEnabled: active }));
+    });
+    wakeLockRef.current = ctrl;
+    return () => {
+      ctrl.destroy();
+      wakeLockRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const shouldLock = !useMockData && liveRunnerRunning && !liveRunnerPaused;
+    void wakeLockRef.current?.setWanted(shouldLock);
+  }, [useMockData, liveRunnerRunning, liveRunnerPaused]);
+
+  // Spin up Web Worker for live parallel gameplay
+  useEffect(() => {
+    const worker = new Worker(
+      new URL("./workers/runner.worker.ts", import.meta.url),
+      { type: "module" }
+    );
+    workerRef.current = worker;
+
+    worker.onmessage = (ev: MessageEvent<RunnerWorkerEvent>) => {
+      const msg = ev.data;
+      switch (msg.type) {
+        case "seats":
+          setLiveSeats(msg.seats);
+          break;
+        case "status":
+          setLiveStatusLine(msg.text);
+          break;
+        case "gas":
+          setGas(msg.gas);
+          break;
+        case "beastCaptured":
+          setLiveBeasts((prev) => [...msg.beasts, ...prev]);
+          setLiveSessionStats((prev) => ({
+            ...prev,
+            beastsCaptured: prev.beastsCaptured + msg.beasts.length,
+          }));
+          showToast(
+            `Captured ${msg.beasts.length} beast${msg.beasts.length > 1 ? "s" : ""}!`
+          );
+          break;
+        case "beastsSwept":
+          setLiveBeasts((prev) =>
+            prev.map((b) => (b.status === "held" ? { ...b, status: "swept" } : b))
+          );
+          showToast(`Auto-swept ${msg.count} beasts to your Loot Survivor account`);
+          break;
+        case "runComplete":
+          setLiveRuns((prev) => [
+            msg.run,
+            ...prev.filter((r) =>
+              r.rawId && msg.run.rawId ? r.rawId !== msg.run.rawId : r.id !== msg.run.id
+            ),
+          ]);
+          setLiveFinishedGameIds((prev) =>
+            prev.includes(msg.finishedRawId) ? prev : [...prev, msg.finishedRawId]
+          );
+          setLiveSessionStats((prev) => ({
+            ...prev,
+            completed: prev.completed + 1,
+            returned: prev.returned + (msg.run.outcome === "returned" ? 1 : 0),
+            died: prev.died + (msg.run.outcome === "died" ? 1 : 0),
+            completedSpentStrk: prev.completedSpentStrk + msg.run.totalStrk,
+          }));
+          break;
+        case "survivingReady":
+          setLiveSurvivingReturns((prev) => [
+            msg.token,
+            ...prev.filter((r) =>
+              r.rawId && msg.token.rawId
+                ? r.rawId !== msg.token.rawId
+                : r.gameId !== msg.token.gameId
+            ),
+          ]);
+          showToast(`Game #${msg.token.gameId} reached target Lv. ${msg.token.level}`);
+          break;
+        case "survivingReturned":
+          setLiveSurvivingReturns((prev) =>
+            prev.filter((r) =>
+              r.rawId ? r.rawId !== msg.rawId : r.gameId !== msg.gameId
+            )
+          );
+          setLiveSeats((prev) =>
+            prev.filter((s) =>
+              s.rawId ? s.rawId !== msg.rawId : s.gameId !== msg.gameId
+            )
+          );
+          if (msg.batchSize === undefined || msg.batchSize > 0) {
+            showToast(
+              msg.batchSize && msg.batchSize > 1
+                ? `Returned ${msg.batchSize} surviving games in 1 tx to your Loot Survivor account`
+                : `Returned surviving Game #${msg.gameId} to your Loot Survivor account`
+            );
+          }
+          break;
+        case "balanceRefresh":
+          if (sessionRef.current) {
+            void refreshLiveChainState(sessionRef.current, rpcRef.current);
+          }
+          break;
+        case "stopped":
+          setLiveRunnerRunning(false);
+          setLiveRunnerPaused(false);
+          setLiveStatusLine(msg.reason);
+          showToast(msg.reason);
+          if (sessionRef.current) {
+            void refreshLiveChainState(sessionRef.current, rpcRef.current);
+          }
+          break;
+      }
+    };
+
+    return () => {
+      worker.terminate();
+      workerRef.current = null;
+    };
+  }, [refreshLiveChainState, showToast]);
+
+  // Live Starknet gas polling when Mock Data is OFF
+  useEffect(() => {
+    if (useMockData) return;
+    let active = true;
+    const poll = () => {
+      fetchLiveGas(strategy.customRpcUrl, strategy.maxL2Gfri, strategy.maxL1DataGfri)
+        .then((g) => {
+          if (active) setGas(g);
+        })
+        .catch(() => undefined);
+    };
+    poll();
+    const timer = setInterval(poll, 25_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [useMockData, strategy.customRpcUrl, strategy.maxL2Gfri, strategy.maxL1DataGfri]);
+
+  // Subtle live preview simulation tick when mock data & runnerActive are enabled
+  useEffect(() => {
+    if (!useMockData || !runnerActive) return;
+    const timer = setInterval(() => {
+      setGas((prev) => {
+        const nextL2 = Math.max(
+          12,
+          Math.min(34, +(prev.l2Gfri + (Math.random() - 0.5) * 1.4).toFixed(1))
+        );
+        const nextL1 = Math.max(
+          18,
+          Math.min(44, +(prev.l1DataGfri + (Math.random() - 0.5) * 1.8).toFixed(1))
+        );
+        return {
+          ...prev,
+          l2Gfri: nextL2,
+          l1DataGfri: nextL1,
+          status: classifyGasStatus(
+            nextL2,
+            nextL1,
+            strategy.maxL2Gfri,
+            strategy.maxL1DataGfri
+          ),
+        };
+      });
+
+      setMockSeats((prev) =>
+        prev.map((seat) => {
+          if (seat.status === "target_reached" || seat.status === "paused") return seat;
+          if (Math.random() > 0.45) return seat;
+
+          const nextMoves = seat.moves + 1;
+          const nextStrk = +(seat.strkSpent + 0.01).toFixed(2);
+          const nextXp = seat.xp + 7;
+          let nextLevel = seat.level;
+          let nextLevelXp = seat.nextLevelXp;
+          let nextStatus: SeatState["status"] = seat.status;
+          let nextAction = seat.lastAction;
+
+          if (nextXp >= nextLevelXp) {
+            nextLevel += 1;
+            nextLevelXp = (nextLevel + 1) * (nextLevel + 1);
+            nextAction = "Level Up (+DEX/+VIT)";
+          }
+
+          if (
+            seat.mission === "level_grind" &&
+            seat.targetLevel &&
+            nextLevel >= seat.targetLevel
+          ) {
+            nextStatus = "target_reached";
+            nextAction = `Target Lv. ${seat.targetLevel} Reached`;
+          }
+
+          return {
+            ...seat,
+            moves: nextMoves,
+            strkSpent: nextStrk,
+            xp: nextXp,
+            level: nextLevel,
+            nextLevelXp,
+            status: nextStatus,
+            lastAction: nextAction,
+          };
+        })
+      );
+    }, 3500);
+
+    return () => clearInterval(timer);
+  }, [useMockData, runnerActive, strategy.maxL2Gfri]);
+
+  const activeSeatsCount = seats.filter(
+    (s) => s.status === "active" || s.status === "combat"
+  ).length;
+
+  const handleToggleMockData = () => {
+    setUseMockData((prev) => {
+      const next = !prev;
+      setInspectedSeat(null);
+      showToast(
+        next
+          ? "Mock Data enabled: showing simulated runs, seats, and beasts"
+          : storedSession
+            ? "Live mode enabled: showing your connected Starknet automation wallet"
+            : "Mock Data disabled: connect a wallet to spin up your automation address"
+      );
+      return next;
+    });
+  };
+
+  const applyNewSession = async (session: StoredAutomationSession, welcomeMsg: string) => {
+    await saveSession(session);
+    setStoredSession(session);
+    setUseMockData(false);
+    setLiveWallet({
+      connected: true,
+      signerType: session.signerType,
+      signerProvider: session.signerProvider,
+      signerAddress: session.signerAddress,
+      destinationAddress: session.destinationAddress,
+      destinationStatus: session.destinationStatus,
+      burnerAddress: session.automationAddress,
+      burnerDeployed: false,
+      strkBalance: 0,
+      wakeLockEnabled: false,
+      backupExported: false,
+    });
+    setWalletModalOpen(false);
+    showToast(welcomeMsg);
+    const hist = await loadHistory(session.automationAddress).catch(() => null);
+    setLiveRuns(hist?.runs ?? []);
+    setLiveBeasts(hist?.beasts ?? []);
+    setLiveFinishedGameIds(hist?.finishedGameIds ?? []);
+    setLiveSurvivingReturns(hist?.survivingReturns ?? []);
+    await refreshLiveChainState(session, strategy.customRpcUrl);
+  };
+
+  const handleConnectEvm = async (picked: DiscoveredEvmWallet) => {
+    setWalletModalError(null);
+    setWalletModalBusy("Waiting for wallet connection & signature...");
+    try {
+      const derived = await connectEvmAndDerive(picked.provider, picked.name);
+      setWalletModalBusy("Resolving your Loot Survivor Game Account...");
+      const resolved = await resolveLootSurvivorGameAccount(
+        strategy.customRpcUrl,
+        derived.signerAddress
+      );
+      const session: StoredAutomationSession = {
+        ...derived,
+        destinationAddress: resolved?.address ?? "",
+        destinationStatus: resolved?.status ?? "empty",
+      };
+      await applyNewSession(
+        session,
+        resolved
+          ? "Connected EVM wallet & auto-verified your Loot Survivor Game Account"
+          : "Connected EVM wallet & derived automation address (verify destination on Wallet tab)"
+      );
+    } catch (err) {
+      setWalletModalError(extractErrorMessage(err, "Failed to connect EVM wallet."));
+    } finally {
+      setWalletModalBusy(null);
+    }
+  };
+
+  const handleConnectStarknet = async (walletId: "argentX" | "braavos") => {
+    setWalletModalError(null);
+    setWalletModalBusy("Connecting Starknet wallet...");
+    try {
+      const created = await connectStarknetAndCreate(walletId);
+      const verified = await verifyDestinationAddress(
+        strategy.customRpcUrl,
+        created.destinationAddress
+      );
+      const session: StoredAutomationSession = {
+        ...created,
+        destinationAddress: verified.normalized ?? created.destinationAddress,
+        destinationStatus: verified.status,
+      };
+      await applyNewSession(session, `Connected ${created.signerProvider} & created automation wallet`);
+    } catch (err) {
+      setWalletModalError(
+        extractErrorMessage(err, "Failed to connect Starknet wallet.")
+      );
+    } finally {
+      setWalletModalBusy(null);
+    }
+  };
+
+  const handleImportBackup = async (jsonText: string, passphrase: string) => {
+    setWalletModalError(null);
+    setWalletModalBusy("Decrypting backup...");
+    try {
+      const session = await decryptSessionBackup(jsonText, passphrase);
+      await applyNewSession(session, "Restored automation wallet from encrypted backup");
+    } catch (err) {
+      setWalletModalError(err instanceof Error ? err.message : "Failed to restore backup.");
+    } finally {
+      setWalletModalBusy(null);
+    }
+  };
+
+  const handleDisconnect = () => {
+    if (useMockData) {
+      setMockWallet((w) => ({ ...w, connected: false }));
+      showToast("Disconnected mock wallet session");
+      return;
+    }
+    if (liveRunnerRunning && workerRef.current) {
+      workerRef.current.postMessage({ type: "stop" } satisfies RunnerWorkerCommand);
+    }
+    setLiveRunnerRunning(false);
+    setLiveRunnerPaused(false);
+    setLiveSeats([]);
+    setLiveRuns([]);
+    setLiveBeasts([]);
+    setLiveSurvivingReturns([]);
+    setLiveFinishedGameIds([]);
+    clearSession().catch(() => undefined);
+    setStoredSession(null);
+    setLiveWallet(EMPTY_WALLET);
+    setLiveOwnedGames([]);
+    setLiveAllHeldGameIds([]);
+    setLiveHeldBeastCount(0);
+    showToast("Disconnected & cleared browser automation session");
+  };
+
+  const handleDeployWallet = async () => {
+    if (useMockData) {
+      setMockWallet((w) => ({ ...w, burnerDeployed: true }));
+      showToast("Preview: Deployed mock automation wallet");
+      return;
+    }
+    if (!storedSession) return;
+    setVaultBusy("deploy");
+    try {
+      const txHash = await deployAutomationAccount(
+        strategy.customRpcUrl,
+        storedSession.privateKey,
+        storedSession.publicKey,
+        storedSession.automationAddress
+      );
+      showToast(
+        txHash === "already-deployed"
+          ? "Automation wallet is already deployed on Mainnet"
+          : `Deployed automation wallet (tx ${txHash.slice(0, 10)}...)`
+      );
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Deploy failed.");
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleRefreshOnChain = async () => {
+    if (useMockData) {
+      showToast("Preview: Refreshed mock balances");
+      return;
+    }
+    if (!storedSession) return;
+    setVaultBusy("refresh");
+    try {
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+      showToast("Refreshed Mainnet STRK, beasts & owned games");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Refresh failed.");
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleRescanGames = async () => {
+    if (useMockData) {
+      showToast("Preview: Scanned mock owned games");
+      return;
+    }
+    if (!storedSession) {
+      showToast("Connect a wallet first to scan owned games.");
+      return;
+    }
+    setScanningGames(true);
+    try {
+      const games = await scanOwnedGameNfts(strategy.customRpcUrl, storedSession.automationAddress);
+      setLiveOwnedGames((prev) => {
+        const prevMap = new Map(prev.map((g) => [g.rawId ?? String(g.tokenId), g]));
+        return games.map((g) => {
+          const old = prevMap.get(g.rawId ?? String(g.tokenId));
+          return {
+            ...g,
+            selected: old?.selected ?? false,
+            missionOverride: old?.missionOverride,
+            targetLevelOverride: old?.targetLevelOverride,
+          };
+        });
+      });
+      showToast(`Found ${games.length} unplayed game NFTs in automation wallet`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Game scan failed.");
+    } finally {
+      setScanningGames(false);
+    }
+  };
+
+  const handleUpdateDestination = async (rawAddr: string) => {
+    if (useMockData) {
+      setMockWallet((w) => ({
+        ...w,
+        destinationAddress: rawAddr,
+        destinationStatus: rawAddr.trim() ? "deployed_manual" : "empty",
+      }));
+      showToast("Preview: Updated mock destination address");
+      return;
+    }
+    if (!storedSession) return;
+    setVaultBusy("verify_dest");
+    try {
+      const res = await verifyDestinationAddress(
+        strategy.customRpcUrl,
+        rawAddr,
+        storedSession.signerType === "evm" ? storedSession.signerAddress : undefined
+      );
+      const updated: StoredAutomationSession = {
+        ...storedSession,
+        destinationAddress: res.normalized ?? rawAddr.trim(),
+        destinationStatus: res.status,
+      };
+      setStoredSession(updated);
+      await saveSession(updated);
+      setLiveWallet((w) => ({
+        ...w,
+        destinationAddress: updated.destinationAddress,
+        destinationStatus: updated.destinationStatus,
+      }));
+      showToast(
+        res.status === "registry_verified"
+          ? "Verified as your Loot Survivor Game Account"
+          : res.status === "deployed_manual"
+            ? "Verified: deployed Starknet account"
+            : "Address is invalid or undeployed on Mainnet"
+      );
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleSweepBeasts = async () => {
+    if (useMockData) {
+      if (heldBeastsCount === 0) return;
+      setMockBeasts((prev) =>
+        prev.map((b) => (b.status === "held" ? { ...b, status: "swept" } : b))
+      );
+      showToast(`Preview: Swept ${heldBeastsCount} beasts to destination wallet`);
+      return;
+    }
+    if (!storedSession) return;
+    setVaultBusy("sweep");
+    try {
+      const { count, txHash } = await sweepAllBeasts(
+        strategy.customRpcUrl,
+        storedSession.privateKey,
+        storedSession.automationAddress,
+        storedSession.destinationAddress
+      );
+      showToast(`Swept ${count} beasts in 1 multicall (tx ${txHash.slice(0, 10)}...)`);
+      setLiveBeasts((prev) =>
+        prev.map((b) => (b.status === "held" ? { ...b, status: "swept" } : b))
+      );
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Beast sweep failed.");
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleReturnAllHeldGames = async () => {
+    if (useMockData) {
+      if (mockOwnedGames.length === 0) return;
+      const count = mockOwnedGames.length;
+      setMockOwnedGames([]);
+      showToast(`Preview: Returned ${count} held game NFTs to your destination wallet`);
+      return;
+    }
+    if (!storedSession) return;
+    setVaultBusy("return_held_games");
+    try {
+      const heldIds = await fetchAllHeldGameTokenIds(
+        strategy.customRpcUrl,
+        storedSession.automationAddress
+      );
+      if (heldIds.length === 0) {
+        showToast("No game NFTs held in automation wallet.");
+        return;
+      }
+      const { count, txHash } = await returnGameNfts(
+        strategy.customRpcUrl,
+        storedSession.privateKey,
+        storedSession.automationAddress,
+        storedSession.destinationAddress,
+        heldIds
+      );
+      showToast(`Returned ${count} held game NFTs (tx ${txHash.slice(0, 10)}...)`);
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Return held games failed."));
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleWithdrawAll = async () => {
+    if (useMockData) {
+      showToast("Preview: Full sweep simulation complete");
+      return;
+    }
+    if (!storedSession) return;
+    setVaultBusy("withdraw");
+    try {
+      const res = await withdrawAllAssets(
+        strategy.customRpcUrl,
+        storedSession.privateKey,
+        storedSession.automationAddress,
+        storedSession.destinationAddress
+      );
+      showToast(
+        `Withdrew ${res.strkSent.toFixed(2)} STRK, ${res.beasts} beasts, ${res.games} games (${res.txHash.slice(0, 10)}...)`
+      );
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Withdraw All failed."));
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleExportBackup = async (passphrase: string) => {
+    if (useMockData) {
+      setMockWallet((w) => ({ ...w, backupExported: true }));
+      showToast("Preview: Encrypted recovery JSON prepared");
+      return;
+    }
+    if (!storedSession) return;
+    const jsonText = await encryptSessionBackup(storedSession, passphrase);
+    const blob = new Blob([jsonText], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ls-grinder-backup-${storedSession.automationAddress.slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setLiveWallet((w) => ({ ...w, backupExported: true }));
+    showToast("Downloaded encrypted automation wallet backup");
+  };
+
+  const handleSaveStrategySettings = () => {
+    saveStrategy(strategy).catch(() => undefined);
+    if (!useMockData && liveRunnerRunning && workerRef.current) {
+      workerRef.current.postMessage({
+        type: "updateStrategy",
+        strategy,
+      } satisfies RunnerWorkerCommand);
+    }
+    showToast("Strategy settings saved & applied");
+  };
+
+  const handleToggleGameMission = (key: string) => {
+    const setter = useMockData ? setMockOwnedGames : setLiveOwnedGames;
+    setter((list) =>
+      list.map((g) => {
+        if (gameKey(g) !== key) return g;
+        const currentMission = g.missionOverride ?? strategy.mission;
+        const nextMission: MissionType =
+          currentMission === "beast_farm" ? "level_grind" : "beast_farm";
+        return {
+          ...g,
+          missionOverride: nextMission,
+          targetLevelOverride:
+            nextMission === "level_grind"
+              ? (g.targetLevelOverride ?? strategy.targetLevel)
+              : undefined,
+        };
+      })
+    );
+  };
+
+  const handleStartLiveGrind = () => {
+    if (useMockData) {
+      setActiveTab("arena");
+      showToast(
+        strategy.mission === "level_grind"
+          ? `Switched mission to Level ${strategy.targetLevel} cap`
+          : "Applied Beast Farming configuration"
+      );
+      return;
+    }
+    if (!storedSession || !liveWallet.connected) {
+      setWalletModalOpen(true);
+      showToast("Connect a wallet first to start live grinding.");
+      return;
+    }
+    if (!liveWallet.burnerDeployed) {
+      setActiveTab("vault");
+      showToast("Deposit STRK & deploy your Automation Wallet before starting.");
+      return;
+    }
+    if (liveWallet.strkBalance < strategy.strkFloor) {
+      setActiveTab("vault");
+      showToast(
+        `STRK balance (${liveWallet.strkBalance.toFixed(2)}) is below safety floor (${strategy.strkFloor} STRK).`
+      );
+      return;
+    }
+    const queue: QueuedMissionGame[] = visibleLiveOwnedGames
+      .filter((g) => g.selected && g.rawId)
+      .map((g) => ({
+        rawId: g.rawId!,
+        mission: g.missionOverride ?? strategy.mission,
+        targetLevel: g.targetLevelOverride ?? strategy.targetLevel,
+      }));
+    if (queue.length === 0) {
+      setActiveTab("mission");
+      showToast("Select at least 1 unplayed owned game NFT first.");
+      return;
+    }
+    const destValid =
+      liveWallet.destinationStatus === "registry_verified" ||
+      liveWallet.destinationStatus === "deployed_manual";
+    if (!destValid) {
+      showToast("Set/verify a Destination Account on the Wallet tab for auto-sweeps.");
+    }
+    if (!workerRef.current) {
+      showToast("Runner worker is still initializing.");
+      return;
+    }
+
+    const wasRunning = liveRunnerRunning;
+    if (!wasRunning) {
+      setLiveSessionStats({
+        scheduledTotal: queue.length,
+        completed: 0,
+        returned: 0,
+        died: 0,
+        completedSpentStrk: 0,
+        beastsCaptured: 0,
+      });
+    } else {
+      const activeKeys = new Set(liveSeats.map((s) => gameKey(s)));
+      const newPendingCount = queue.filter((q) => !activeKeys.has(q.rawId)).length;
+      setLiveSessionStats((prev) => ({
+        ...prev,
+        scheduledTotal: Math.max(
+          prev.scheduledTotal,
+          prev.completed + liveSeats.length + newPendingCount
+        ),
+      }));
+    }
+    setLiveRunnerRunning(true);
+    setLiveRunnerPaused(false);
+    setLiveStatusLine(
+      wasRunning
+        ? `Applying live config & updated queue (${queue.length} selected)...`
+        : `Starting ${queue.length} owned game(s)...`
+    );
+    const cmd: RunnerWorkerCommand = {
+      type: "start",
+      rpcUrl: strategy.customRpcUrl,
+      automationAddress: storedSession.automationAddress,
+      privateKey: storedSession.privateKey,
+      destinationAddress: liveWallet.destinationAddress,
+      destinationValid: destValid,
+      strategy,
+      queue,
+    };
+    workerRef.current.postMessage(cmd);
+    setActiveTab("arena");
+    showToast(
+      wasRunning
+        ? `Applied live config & updated queue (${queue.length} selected)`
+        : `Started live grind for ${queue.length} owned game(s)`
+    );
+  };
+
+  const handleToggleRunner = () => {
+    if (useMockData) {
+      setRunnerActive((prev) => {
+        const next = !prev;
+        setMockSeats((list) =>
+          list.map((s) =>
+            s.status === "target_reached"
+              ? s
+              : { ...s, status: next ? (s.encounter ? "combat" : "active") : "paused" }
+          )
+        );
+        showToast(next ? "Browser runner resumed" : "Browser runner paused");
+        return next;
+      });
+      return;
+    }
+    if (!liveRunnerRunning) {
+      handleStartLiveGrind();
+      return;
+    }
+    const nextPaused = !liveRunnerPaused;
+    setLiveRunnerPaused(nextPaused);
+    workerRef.current?.postMessage({
+      type: nextPaused ? "pause" : "resume",
+    } satisfies RunnerWorkerCommand);
+  };
+
+  const handleStopAll = () => {
+    if (useMockData) {
+      setRunnerActive(false);
+      setMockSeats((list) =>
+        list.map((s) => (s.status === "target_reached" ? s : { ...s, status: "paused" }))
+      );
+      showToast("All active seats halted gracefully");
+      return;
+    }
+    workerRef.current?.postMessage({ type: "stop" } satisfies RunnerWorkerCommand);
+    setLiveRunnerPaused(false);
+    showToast("Stopping live runner after current on-chain step...");
+  };
+
+  const handleSelectModeProfile = (
+    dungeon: DungeonMode,
+    mission: MissionType,
+    profile: RiskProfileId
+  ) => {
+    const p = RISK_PROFILE_PRESETS[profile];
+    setStrategy((prev) => ({
+      ...prev,
+      policies: {
+        ...prev.policies,
+        [dungeon]: {
+          ...prev.policies[dungeon],
+          [mission]: {
+            profile,
+            customized: false,
+            ...p.params,
+          },
+        },
+      },
+    }));
+    showToast(
+      `${DUNGEON_META[dungeon].label} (${mission === "beast_farm" ? "Beast Farming" : "Leveling Skip"}): set to "${p.label}"`
+    );
+  };
+
+  const handleCustomizeModePolicy = (
+    dungeon: DungeonMode,
+    mission: MissionType,
+    patch: Partial<ModePolicyParams>
+  ) => {
+    setStrategy((prev) => {
+      const current = prev.policies[dungeon][mission];
+      return {
+        ...prev,
+        policies: {
+          ...prev.policies,
+          [dungeon]: {
+            ...prev.policies[dungeon],
+            [mission]: {
+              ...current,
+              ...patch,
+              customized: true,
+            },
+          },
+        },
+      };
+    });
+  };
+
+  const handleResetModePolicy = (dungeon: DungeonMode, mission: MissionType) => {
+    const current = strategy.policies[dungeon][mission];
+    const preset = RISK_PROFILE_PRESETS[current.profile];
+    setStrategy((prev) => ({
+      ...prev,
+      policies: {
+        ...prev.policies,
+        [dungeon]: {
+          ...prev.policies[dungeon],
+          [mission]: {
+            profile: current.profile,
+            customized: false,
+            ...preset.params,
+          },
+        },
+      },
+    }));
+    showToast(`Reset ${DUNGEON_META[dungeon].label} tuning to "${preset.label}" defaults`);
+  };
+
+  const handleStartMissionMode = (mission: MissionType) => {
+    setStrategy((prev) => ({ ...prev, mission }));
+    setActiveTab("mission");
+  };
+
+  const handleReturnSeat = async (gameId: number) => {
+    if (useMockData) {
+      const seat = mockSeats.find((s) => s.gameId === gameId);
+      setMockSurvivingReturns((prev) => prev.filter((r) => r.gameId !== gameId));
+      if (seat) {
+        setMockRuns((prev) => [
+          {
+            id: seat.gameId,
+            startedAt: "Just now",
+            dungeon: seat.dungeon,
+            bagId: seat.bagId,
+            mission: "level_grind",
+            targetLevel: seat.targetLevel,
+            outcome: "returned",
+            level: seat.level,
+            moves: seat.moves,
+            gameplayStrk: seat.strkSpent,
+            settlementStrk: 0.14,
+            totalStrk: +(seat.strkSpent + 0.14).toFixed(2),
+            namedSlain: seat.namedKills,
+            claimed: seat.claimedCount,
+            beasts: [],
+            ending: `Reached Lv. ${seat.level} safely (${seat.hp}/${seat.maxHp} HP). NFT returned to destination wallet.`,
+            txHash: "0x7f19c28a440b19e82110c4a2e69b1177d4029e5a108c4120b7e91f02a6c48d3",
+          },
+          ...prev,
+        ]);
+        setMockSeats((prev) => prev.filter((s) => s.gameId !== gameId));
+      }
+      showToast(`Preview: Transferred surviving Game #${gameId} back to your wallet`);
+      return;
+    }
+
+    if (!storedSession) return;
+    const token = liveSurvivingReturns.find((r) => r.gameId === gameId);
+    const seat = liveSeats.find((s) => s.gameId === gameId);
+    const rawId = token?.rawId ?? seat?.rawId;
+    if (!rawId) {
+      showToast(`Could not locate on-chain ID for Game #${gameId}`);
+      return;
+    }
+    setVaultBusy("return_runs");
+    try {
+      const { txHash } = await returnGameNfts(
+        strategy.customRpcUrl,
+        storedSession.privateKey,
+        storedSession.automationAddress,
+        storedSession.destinationAddress,
+        [rawId]
+      );
+      setLiveSurvivingReturns((prev) =>
+        prev.filter((r) => (r.rawId ? r.rawId !== rawId : r.gameId !== gameId))
+      );
+      setLiveSeats((prev) =>
+        prev.filter((s) => (s.rawId ? s.rawId !== rawId : s.gameId !== gameId))
+      );
+      setLiveFinishedGameIds((prev) => (prev.includes(rawId) ? prev : [...prev, rawId]));
+      if (seat || token) {
+        setLiveRuns((prev) => [
+          {
+            id: gameId,
+            rawId,
+            startedAt: "Just now",
+            dungeon: (seat ?? token)!.dungeon,
+            bagId: (seat ?? token)!.bagId,
+            mission: "level_grind",
+            targetLevel: (seat ?? token)!.targetLevel,
+            outcome: "returned",
+            level: (seat ?? token)!.level,
+            moves: seat?.moves ?? 0,
+            gameplayStrk: seat?.strkSpent ?? 0,
+            settlementStrk: 0.04,
+            totalStrk: +((seat?.strkSpent ?? 0) + 0.04).toFixed(4),
+            namedSlain: seat?.namedKills ?? 0,
+            claimed: seat?.claimedCount ?? 0,
+            beasts: [],
+            ending: `Reached Lv. ${(seat ?? token)!.level} safely. NFT returned to your account.`,
+            txHash,
+          },
+          ...prev.filter((r) => (r.rawId ? r.rawId !== rawId : r.id !== gameId)),
+        ]);
+      }
+      showToast(`Returned Game #${gameId} (tx ${txHash.slice(0, 10)}...)`);
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Return NFT failed."));
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleReturnAllSurviving = async () => {
+    if (useMockData) {
+      const count = survivingReturns.length;
+      if (count === 0) return;
+      const ids = new Set(survivingReturns.map((r) => r.gameId));
+      setMockSurvivingReturns([]);
+      setMockSeats((prev) => prev.filter((s) => !ids.has(s.gameId)));
+      showToast(`Preview: Returned ${count} surviving game NFTs in 1 multicall tx`);
+      return;
+    }
+
+    if (!storedSession || liveSurvivingReturns.length === 0) return;
+    const rawIds = liveSurvivingReturns
+      .map((r) => r.rawId)
+      .filter((x): x is string => Boolean(x));
+    if (rawIds.length === 0) return;
+
+    setVaultBusy("return_runs");
+    try {
+      const { count, txHash } = await returnGameNfts(
+        strategy.customRpcUrl,
+        storedSession.privateKey,
+        storedSession.automationAddress,
+        storedSession.destinationAddress,
+        rawIds
+      );
+      const shortIds = new Set(liveSurvivingReturns.map((r) => r.gameId));
+      setLiveRuns((prev) => [
+        ...liveSurvivingReturns.map((tok) => ({
+          id: tok.gameId,
+          startedAt: tok.reachedAt,
+          dungeon: tok.dungeon,
+          bagId: tok.bagId,
+          mission: "level_grind" as const,
+          targetLevel: tok.targetLevel,
+          outcome: "returned" as const,
+          level: tok.level,
+          moves: 0,
+          gameplayStrk: 0,
+          settlementStrk: +(0.04 / Math.max(1, liveSurvivingReturns.length)).toFixed(4),
+          totalStrk: +(0.04 / Math.max(1, liveSurvivingReturns.length)).toFixed(4),
+          namedSlain: 0,
+          claimed: 0,
+          beasts: [],
+          ending: `Reached Lv. ${tok.level} safely. Batch-returned to your account.`,
+          txHash,
+        })),
+        ...prev.filter((r) => !shortIds.has(r.id)),
+      ]);
+      setLiveSurvivingReturns([]);
+      setLiveSeats((prev) => prev.filter((s) => !shortIds.has(s.gameId)));
+      setLiveFinishedGameIds((prev) => [...new Set([...prev, ...rawIds])]);
+      showToast(`Returned ${count} surviving game NFTs (tx ${txHash.slice(0, 10)}...)`);
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Batch return failed."));
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  return (
+    <div className="min-h-screen w-full bg-black text-[#f4f7f3] flex flex-col">
+      <TopBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        activeSeatsCount={activeSeatsCount}
+        heldBeastsCount={heldBeastsCount}
+        beastBatchSize={strategy.beastBatchSize}
+        survivingReturnsCount={survivingReturns.length}
+        gas={gas}
+        maxL2Gfri={strategy.maxL2Gfri}
+        maxL1DataGfri={strategy.maxL1DataGfri}
+        wallet={wallet}
+        useMockData={useMockData}
+        onToggleMockData={handleToggleMockData}
+        onOpenWalletModal={() => {
+          setWalletModalError(null);
+          setWalletModalOpen(true);
+        }}
+        onJumpToGas={() => setActiveTab("mission")}
+      />
+
+      <main className="flex-1 w-full overflow-x-clip">
+        {activeTab === "home" ? (
+          <HomeView
+            wallet={wallet}
+            activeSeatsCount={activeSeatsCount}
+            ownedGamesCount={ownedGames.length}
+            heldBeastsCount={heldBeastsCount}
+            totalRunsCount={runs.length}
+            onNavigate={setActiveTab}
+            onStartMissionMode={handleStartMissionMode}
+            onOpenWalletModal={() => {
+              setWalletModalError(null);
+              setWalletModalOpen(true);
+            }}
+          />
+        ) : (
+          <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+            {activeTab === "arena" && (() => {
+              const activeKeys = new Set(seats.map((s) => gameKey(s)));
+              const pendingCount = ownedGames.filter(
+                (g) => g.selected && !activeKeys.has(gameKey(g))
+              ).length;
+              const sessionTotal = useMockData
+                ? seats.length + pendingCount
+                : Math.max(
+                    liveSessionStats.scheduledTotal,
+                    liveSessionStats.completed + seats.length + pendingCount
+                  );
+              return (
+              <ArenaView
+                seats={seats}
+                ownedGames={ownedGames}
+                strategy={strategy}
+                runnerActive={useMockData ? runnerActive : liveRunnerRunning && !liveRunnerPaused}
+                scanningGames={scanningGames}
+                liveStatus={!useMockData ? liveStatusLine : null}
+                wakeLockActive={!useMockData && wakeLockActive}
+                isLiveMode={!useMockData}
+                runnerRunning={!useMockData && liveRunnerRunning}
+                walletConnected={wallet.connected}
+                walletDeployed={wallet.burnerDeployed}
+                strkBalance={wallet.strkBalance}
+                sessionCompleted={useMockData ? 0 : liveSessionStats.completed}
+                sessionReturned={useMockData ? 0 : liveSessionStats.returned}
+                sessionDied={useMockData ? 0 : liveSessionStats.died}
+                sessionTotal={sessionTotal}
+                sessionCompletedSpentStrk={
+                  useMockData ? 0 : liveSessionStats.completedSpentStrk
+                }
+                sessionCapturedBeasts={
+                  useMockData ? 0 : liveSessionStats.beastsCaptured
+                }
+                onStartLiveGrind={handleStartLiveGrind}
+                onToggleRunner={handleToggleRunner}
+                onStopAll={handleStopAll}
+                onInspectSeat={setInspectedSeat}
+                onReturnSeat={handleReturnSeat}
+                onChangeParallelSeats={(parallelSeats) =>
+                  setStrategy((prev) => ({ ...prev, parallelSeats }))
+                }
+                onToggleGame={(key) => {
+                  const setter = useMockData ? setMockOwnedGames : setLiveOwnedGames;
+                  setter((list) =>
+                    list.map((g) =>
+                      gameKey(g) === key ? { ...g, selected: !g.selected } : g
+                    )
+                  );
+                }}
+                onToggleGameMission={handleToggleGameMission}
+                onSelectAllGames={(select, dungeonFilter) => {
+                  const setter = useMockData ? setMockOwnedGames : setLiveOwnedGames;
+                  setter((list) =>
+                    list.map((g) =>
+                      !dungeonFilter || dungeonFilter === "all" || g.dungeon === dungeonFilter
+                        ? { ...g, selected: select }
+                        : g
+                    )
+                  );
+                }}
+                onRescanGames={handleRescanGames}
+                onGoToMission={() => setActiveTab("mission")}
+                onGoToVault={() => setActiveTab("vault")}
+              />
+              );
+            })()}
+
+            {activeTab === "mission" && (
+              <MissionView
+                strategy={strategy}
+                isLiveMode={!useMockData}
+                runnerRunning={!useMockData && liveRunnerRunning}
+                onChangeStrategy={(patch) =>
+                  setStrategy((prev) => ({ ...prev, ...patch }))
+                }
+                onSelectModeProfile={handleSelectModeProfile}
+                onCustomizeModePolicy={handleCustomizeModePolicy}
+                onResetModePolicy={handleResetModePolicy}
+                onSaveSettings={handleSaveStrategySettings}
+                onGoToArena={() => setActiveTab("arena")}
+              />
+            )}
+
+            {activeTab === "vault" && (
+              <VaultView
+                wallet={wallet}
+                useMockData={useMockData}
+                strkFloor={strategy.strkFloor}
+                heldBeastsCount={heldBeastsCount}
+                totalHeldGamesCount={totalHeldGamesCount}
+                beastBatchSize={strategy.beastBatchSize}
+                ownedGames={ownedGames}
+                survivingReturns={survivingReturns}
+                busyAction={vaultBusy}
+                onDeployWallet={handleDeployWallet}
+                onRefreshOnChain={handleRefreshOnChain}
+                onUpdateDestination={handleUpdateDestination}
+                onSweepBeasts={handleSweepBeasts}
+                onReturnAllHeldGames={handleReturnAllHeldGames}
+                onReturnAllSurviving={handleReturnAllSurviving}
+                onWithdrawAll={handleWithdrawAll}
+                onExportBackup={handleExportBackup}
+                onOpenWalletModal={() => {
+                  setWalletModalError(null);
+                  setWalletModalOpen(true);
+                }}
+              />
+            )}
+
+            {activeTab === "beasts" && (
+              <BeastsView
+                beasts={beasts}
+                beastBatchSize={strategy.beastBatchSize}
+                onSweepBeasts={handleSweepBeasts}
+              />
+            )}
+
+            {activeTab === "analytics" && <AnalyticsView runs={runs} />}
+          </div>
+        )}
+      </main>
+
+      {/* Modals */}
+      <WalletModal
+        open={walletModalOpen}
+        wallet={wallet}
+        useMockData={useMockData}
+        busyLabel={walletModalBusy}
+        errorMsg={walletModalError}
+        onClose={() => setWalletModalOpen(false)}
+        onOpenWalletTab={() => {
+          setWalletModalOpen(false);
+          setActiveTab("vault");
+        }}
+        onConnectEvm={handleConnectEvm}
+        onConnectStarknet={handleConnectStarknet}
+        onImportBackup={handleImportBackup}
+        onDisconnect={handleDisconnect}
+      />
+
+      <SeatDetailModal
+        seat={inspectedSeat}
+        onClose={() => setInspectedSeat(null)}
+        onReturnSeat={handleReturnSeat}
+      />
+
+      {/* Floating Toast */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 rounded-[2px] border border-[#80ff00]/55 bg-[#060906]/95 px-4 py-2.5 font-mono-num text-xs font-medium text-[#80ff00] shadow-2xl backdrop-blur-md">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

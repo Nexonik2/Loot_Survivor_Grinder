@@ -1,0 +1,38 @@
+import { ec } from "starknet";
+import { cached } from "./cache";
+import type { Adventurer } from "./codec";
+import { ITEMS, priceOf } from "./items";
+
+export type MarketConfig = { pair01: bigint; pair23: bigint; pair4_enabled: bigint };
+type Offer = { id: number; price: number };
+
+const ALL = (1n << 101n) - 1n;
+// ASCII "MARKET" encoded as hex (0x4d41524b4554) without Node Buffer
+const MARKET_SALT = 0x4d41524b4554n;
+
+export function marketOf(
+  adventurer: Adventurer,
+  gameId: bigint | string,
+  config: MarketConfig
+): Offer[] {
+  const masks = [config.pair01, config.pair23, config.pair4_enabled].flatMap((f) => [
+    f & ALL,
+    (f >> 101n) & ALL,
+  ]);
+  const offered = cached(`market:${adventurer.level_salt}:${gameId}:${masks.join()}`, () => {
+    const [h0, h1, h2] = ec.starkCurve.poseidonSmall([
+      BigInt(adventurer.level_salt),
+      BigInt(gameId),
+      MARKET_SALT,
+    ]);
+    const rolls = [h2, h1 >> 128n, h1, h0 >> 128n, h0];
+    let open = ALL;
+    rolls.forEach((roll, bit) => (open = (roll & ~masks[bit]) | ((roll | ~masks[bit]) & open)));
+    open &= masks[5];
+    return ITEMS.filter((item) => (open >> BigInt(item.id - 1)) & 1n);
+  });
+  return offered.map((item) => ({
+    id: item.id,
+    price: priceOf(item.id, adventurer.stats.charisma),
+  }));
+}

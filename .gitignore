@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+*.local
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+
+# Editor & OS
+.DS_Store
+*.log
