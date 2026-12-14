@@ -1461,6 +1461,24 @@ export default function App() {
         )}
       </main>
 
+      <footer className="border-t border-[#162015] bg-[#030503]">
+        <div className="mx-auto flex max-w-[1440px] flex-col sm:flex-row items-center justify-between gap-2 px-4 py-4 sm:px-6 lg:px-8 font-mono-num text-[11px] text-[#6d776b]">
+          <span>LS Grinder · 100% client-side automation for Loot Survivor</span>
+          <span>
+            Built with gratitude on{" "}
+            <a
+              href="https://github.com/djizus/ls-agent"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[#c2ccc0] underline decoration-[#2c422a] underline-offset-4 hover:text-[#80ff00] hover:decoration-[#80ff00] transition-colors"
+            >
+              djizus/ls-agent
+            </a>{" "}
+            core engine
+          </span>
+        </div>
+      </footer>
+
       {/* Modals */}
       <WalletModal
         open={walletModalOpen}
