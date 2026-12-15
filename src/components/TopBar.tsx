@@ -229,7 +229,7 @@ export function TopBar({
               aria-label={
                 gasLoading
                   ? "Fetching live Starknet gas"
-                  : `Starknet Gas (${currentGasStyle.label}) — click for live L2 and L1 gas details`
+                  : `Starknet Gas (${currentGasStyle.label}) - click for live L2 and L1 gas details`
               }
               className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-[2px] border px-2 sm:px-2.5 py-1.5 font-mono-num text-[11px] transition-colors cursor-pointer ${
                 gasLoading

@@ -104,6 +104,8 @@ interface ArenaViewProps {
   walletDeployed?: boolean;
   strkBalance?: number;
   dticketBalance?: number;
+  mintingDticketsCount?: number;
+  pendingWorkerDticketsCount?: number;
   queuedDticketsCount?: number;
   queuedDticketsMission?: MissionType;
   queuedDticketsTargetLevel?: number;
@@ -114,6 +116,7 @@ interface ArenaViewProps {
   sessionReturned?: number;
   sessionDied?: number;
   sessionTotal?: number;
+  sessionQueued?: number;
   sessionCompletedSpentStrk?: number;
   sessionCapturedBeasts?: number;
   onStartLiveGrind?: () => void;
@@ -147,6 +150,9 @@ interface AutomationSchedulerProps {
   walletDeployed: boolean;
   strkBalance: number;
   dticketBalance: number;
+  mintingDticketsCount: number;
+  pendingWorkerDticketsCount: number;
+  liveStatus?: string | null;
   queuedDticketsCount: number;
   queuedDticketsMission?: MissionType;
   queuedDticketsTargetLevel?: number;
@@ -180,6 +186,9 @@ function AutomationScheduler({
   walletDeployed,
   strkBalance,
   dticketBalance,
+  mintingDticketsCount,
+  pendingWorkerDticketsCount,
+  liveStatus,
   queuedDticketsCount,
   queuedDticketsMission,
   queuedDticketsTargetLevel,
@@ -202,7 +211,10 @@ function AutomationScheduler({
 }: AutomationSchedulerProps) {
   const [dungeonFilter, setDungeonFilter] = useState<DungeonMode | "all">("all");
   const wholeDtickets = Math.floor(dticketBalance);
-  const availableDtickets = Math.max(0, wholeDtickets - queuedDticketsCount);
+  const availableDtickets = Math.max(
+    0,
+    wholeDtickets - queuedDticketsCount - pendingWorkerDticketsCount
+  );
   const [ticketAddCount, setTicketAddCount] = useState(() =>
     Math.min(Math.max(1, availableDtickets), 4)
   );
@@ -581,7 +593,7 @@ function AutomationScheduler({
                 Automation Schedule
               </h2>
               <span className="rounded-[2px] border border-[#80ff00]/45 bg-[#80ff00]/12 px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-[#80ff00]">
-                {totalScheduledCount}
+                {totalScheduledCount + pendingWorkerDticketsCount}
               </span>
             </div>
 
@@ -599,7 +611,7 @@ function AutomationScheduler({
             )}
           </div>
 
-          {totalScheduledCount === 0 ? (
+          {totalScheduledCount === 0 && mintingDticketsCount === 0 ? (
             <div className="rounded-[2px] border border-dashed border-[#243622] bg-black py-10 px-4 text-center">
               <p className="text-xs text-[#8a9488]">
                 Click <span className="font-mono-num text-[#80ff00]">+</span> on any game or queue DTICKETs in Wallet Games to choose its mode.
@@ -607,6 +619,26 @@ function AutomationScheduler({
             </div>
           ) : (
             <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+              {mintingDticketsCount > 0 && (
+                <div className="rounded-[2px] border border-amber-400/55 bg-[#120f05] px-3 sm:px-3.5 py-2.5 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <RefreshCw className="h-3.5 w-3.5 text-amber-300 animate-spin shrink-0" />
+                      <span className="font-mono-num text-xs font-bold uppercase tracking-wider text-amber-300">
+                        MINTING {mintingDticketsCount} BEAST MODE RUN
+                        {mintingDticketsCount > 1 ? "S" : ""}
+                      </span>
+                    </div>
+                    <span className="rounded-[2px] border border-amber-400/45 bg-amber-400/12 px-1.5 py-0.5 font-mono-num text-[9px] font-bold uppercase text-amber-300 animate-pulse shrink-0">
+                      PLEASE WAIT
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-amber-200/85">
+                    {liveStatus ||
+                      "Minting DTICKETs & waiting ~25s for Starknet stat-roll finality before launching all runs..."}
+                  </p>
+                </div>
+              )}
               {queuedDticketsCount > 0 && (() => {
                 const effMission = queuedDticketsMission ?? strategy.mission;
                 const effLevel = queuedDticketsTargetLevel ?? strategy.targetLevel;
@@ -811,6 +843,8 @@ export function ArenaView({
   walletDeployed = false,
   strkBalance = 0,
   dticketBalance = 0,
+  mintingDticketsCount = 0,
+  pendingWorkerDticketsCount = 0,
   queuedDticketsCount = 0,
   queuedDticketsMission,
   queuedDticketsTargetLevel,
@@ -821,6 +855,7 @@ export function ArenaView({
   sessionReturned = 0,
   sessionDied = 0,
   sessionTotal = 0,
+  sessionQueued,
   sessionCompletedSpentStrk = 0,
   sessionCapturedBeasts = 0,
   onStartLiveGrind,
@@ -865,16 +900,37 @@ export function ArenaView({
     return (
       <div className="space-y-5">
         {isLiveMode && runnerRunning && (
-          <div className="sharp-surface border-[#80ff00]/45 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <RefreshCw className="h-4 w-4 text-[#80ff00] animate-spin shrink-0" />
-              <div className="min-w-0">
-                <div className="font-mono-num text-[10px] font-bold uppercase tracking-[0.16em] text-[#80ff00]">
-                  PREPARING LIVE RUNS
+          <div
+            className={`sharp-surface p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              mintingDticketsCount > 0 ? "border-amber-400/55" : "border-[#80ff00]/45"
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
+              <RefreshCw
+                className={`h-4 w-4 animate-spin shrink-0 mt-0.5 sm:mt-0 ${
+                  mintingDticketsCount > 0 ? "text-amber-300" : "text-[#80ff00]"
+                }`}
+              />
+              <div className="min-w-0 space-y-0.5">
+                <div
+                  className={`font-mono-num text-[10px] font-bold uppercase tracking-[0.16em] ${
+                    mintingDticketsCount > 0 ? "text-amber-300" : "text-[#80ff00]"
+                  }`}
+                >
+                  {mintingDticketsCount > 0
+                    ? `MINTING ${mintingDticketsCount} BEAST MODE RUN${
+                        mintingDticketsCount > 1 ? "S" : ""
+                      } · WAITING FOR FINALITY`
+                    : "PREPARING LIVE RUNS"}
                 </div>
-                <div className="text-xs text-[#f4f7f3] truncate mt-0.5">
+                <div className="text-xs text-[#f4f7f3] break-words">
                   {liveStatus || "Minting & initializing queued games..."}
                 </div>
+                {mintingDticketsCount > 0 && (
+                  <div className="text-[11px] text-[#98a296]">
+                    All queued runs will launch together once minted games pass Starknet&apos;s 10-block stat-roll window (~25s).
+                  </div>
+                )}
               </div>
             </div>
             <button
@@ -900,6 +956,9 @@ export function ArenaView({
           walletDeployed={walletDeployed}
           strkBalance={strkBalance}
           dticketBalance={dticketBalance}
+          mintingDticketsCount={mintingDticketsCount}
+          pendingWorkerDticketsCount={pendingWorkerDticketsCount}
+          liveStatus={liveStatus}
           queuedDticketsCount={queuedDticketsCount}
           queuedDticketsMission={queuedDticketsMission}
           queuedDticketsTargetLevel={queuedDticketsTargetLevel}
@@ -978,7 +1037,7 @@ export function ArenaView({
               <div className="font-mono-num text-[10px] uppercase text-[#737e71]">
                 {sessionCompleted > 0
                   ? `${sessionReturned} RETURNED · ${sessionDied} ENDED`
-                  : `${pendingScheduledCount} QUEUED`}
+                  : `${sessionQueued ?? pendingScheduledCount} QUEUED`}
               </div>
             </div>
 
@@ -1306,7 +1365,14 @@ export function ArenaView({
               AUTOMATION SCHEDULE
             </span>
             <span className="font-mono-num text-xs text-[#98a296]">
-              {pendingScheduledCount + queuedDticketsCount} QUEUED · {availableUnscheduledCount} AVAILABLE IN WALLET · {strategy.parallelSeats}/8 SEATS
+              {sessionQueued ?? pendingScheduledCount + queuedDticketsCount} QUEUED
+              {mintingDticketsCount > 0 && (
+                <span className="text-amber-300 font-semibold">
+                  {" "}
+                  · {mintingDticketsCount} MINTING
+                </span>
+              )}{" "}
+              · {availableUnscheduledCount} AVAILABLE IN WALLET · {strategy.parallelSeats}/8 SEATS
             </span>
           </div>
           <button
@@ -1331,6 +1397,9 @@ export function ArenaView({
             walletDeployed={walletDeployed}
             strkBalance={strkBalance}
             dticketBalance={dticketBalance}
+            mintingDticketsCount={mintingDticketsCount}
+            pendingWorkerDticketsCount={pendingWorkerDticketsCount}
+            liveStatus={liveStatus}
             queuedDticketsCount={queuedDticketsCount}
             queuedDticketsMission={queuedDticketsMission}
             queuedDticketsTargetLevel={queuedDticketsTargetLevel}

@@ -266,7 +266,7 @@ export const STRATEGY_PRESETS: Record<
 > = {
   optimal: {
     label: "Proven Optimal",
-    tagline: "+16.5% T1–T2 yield across 143k simulated runs",
+    tagline: "+16.5% T1-T2 yield across 143k simulated runs",
     healthFloor: 0.985,
     fightRisk: 0.2,
     namedFightRisk: 0.35,
@@ -283,7 +283,7 @@ export const STRATEGY_PRESETS: Record<
     weaponCatchUp: 8,
   },
   rare_hunter: {
-    label: "Aggressive T1–T2 Hunter",
+    label: "Aggressive T1-T2 Hunter",
     tagline: "Takes bolder odds on uncollected Tier 1 & 2 named beasts",
     healthFloor: 0.975,
     fightRisk: 0.22,
@@ -337,7 +337,7 @@ export const INITIAL_SEATS: SeatState[] = [
     lastAction: "Fight (Rare Risk)",
     winProb: 78,
     fleeProb: 90,
-    decisionReason: "Claimable T1 named beast — 78% win exceeds 55% rare threshold",
+    decisionReason: "Claimable T1 named beast - 78% win exceeds 55% rare threshold",
     recentLogs: [
       { move: 96, action: "Attack", detail: 'Hit "Morbid Roar" Surtr for 147 dmg', outcome: "good", timestamp: "4s ago" },
       { move: 95, action: "Explore", detail: 'Ambushed by T1 "Morbid Roar" Surtr L34', outcome: "warn", timestamp: "12s ago" },
@@ -374,7 +374,7 @@ export const INITIAL_SEATS: SeatState[] = [
     ],
     encounter: null,
     lastAction: "Explore",
-    decisionReason: "HP 100% ≥ 98.5% floor — exploring for XP & collectable beasts",
+    decisionReason: "HP 100% ≥ 98.5% floor - exploring for XP & collectable beasts",
     recentLogs: [
       { move: 68, action: "Explore", detail: "Found 24 gold chest in dungeon corridor", outcome: "good", timestamp: "6s ago" },
       { move: 67, action: "Slay", detail: 'Slayed T4 "Rune Root" Tengu (Claimable ✓)', outcome: "good", timestamp: "15s ago" },
@@ -412,9 +412,9 @@ export const INITIAL_SEATS: SeatState[] = [
     ],
     encounter: null,
     lastAction: "Target Lv. 10 Reached",
-    decisionReason: "Adventurer reached Lv. 10 safely — queued for GAME_CORE.transfer_from return",
+    decisionReason: "Adventurer reached Lv. 10 safely - queued for GAME_CORE.transfer_from return",
     recentLogs: [
-      { move: 31, action: "Halt", detail: "Level 10 threshold achieved — awaiting batch return", outcome: "good", timestamp: "18s ago" },
+      { move: 31, action: "Halt", detail: "Level 10 threshold achieved - awaiting batch return", outcome: "good", timestamp: "18s ago" },
       { move: 30, action: "Upgrade", detail: "+1 VIT, +1 DEX, topped off HP to 190/190", outcome: "good", timestamp: "22s ago" },
     ],
   },
@@ -460,7 +460,7 @@ export const INITIAL_SEATS: SeatState[] = [
     lastAction: "Flee (Already Claimed)",
     winProb: 74,
     fleeProb: 90,
-    decisionReason: "Species already claimed on-chain — using strict 80% plain win floor",
+    decisionReason: "Species already claimed on-chain - using strict 80% plain win floor",
     recentLogs: [
       { move: 73, action: "Flee", detail: "Escaping already-claimed Bandit (74% < 80% safe bar)", outcome: "neutral", timestamp: "3s ago" },
       { move: 72, action: "Explore", detail: 'Encountered "Doom Tear" Bandit L36', outcome: "warn", timestamp: "11s ago" },
@@ -497,9 +497,9 @@ export const INITIAL_SEATS: SeatState[] = [
     ],
     encounter: null,
     lastAction: "Explore",
-    decisionReason: "Grind mode (Lv. 8/10) — 2 levels remaining to auto-return threshold",
+    decisionReason: "Grind mode (Lv. 8/10) - 2 levels remaining to auto-return threshold",
     recentLogs: [
-      { move: 24, action: "Explore", detail: "Dodged trap (+16 XP) — 9 XP to Lv. 9", outcome: "good", timestamp: "9s ago" },
+      { move: 24, action: "Explore", detail: "Dodged trap (+16 XP) - 9 XP to Lv. 9", outcome: "good", timestamp: "9s ago" },
       { move: 23, action: "Fight", detail: "Defeated plain Goblin L9 cleanly", outcome: "good", timestamp: "16s ago" },
     ],
   },
@@ -545,7 +545,7 @@ export const INITIAL_SEATS: SeatState[] = [
     lastAction: "Fight (Rare Risk)",
     winProb: 67,
     fleeProb: 88,
-    decisionReason: "Claimable T2 named beast — 67% win exceeds 55% rare floor",
+    decisionReason: "Claimable T2 named beast - 67% win exceeds 55% rare floor",
     recentLogs: [
       { move: 54, action: "Attack", detail: 'Critical strike on "Wrath Grasp" Talos for 56 dmg', outcome: "good", timestamp: "5s ago" },
       { move: 53, action: "Explore", detail: 'Encountered T2 "Wrath Grasp" Talos L26', outcome: "warn", timestamp: "14s ago" },
@@ -798,7 +798,7 @@ export const INITIAL_RUNS: RunRecord[] = [
     namedSlain: 0,
     claimed: 0,
     beasts: [],
-    ending: "Reached Lv. 10 safely (175/190 HP) — NFT returned to signer wallet",
+    ending: "Reached Lv. 10 safely (175/190 HP) - NFT returned to signer wallet",
     txHash: "0x52a1994bc78201a7e2910b4c6f18e93a20c8d1f730b51a4e91c7d02a10f64b2",
   },
   {
@@ -817,7 +817,7 @@ export const INITIAL_RUNS: RunRecord[] = [
     namedSlain: 0,
     claimed: 0,
     beasts: [],
-    ending: "Reached Lv. 11 safely (205/205 HP) — NFT returned to signer wallet",
+    ending: "Reached Lv. 11 safely (205/205 HP) - NFT returned to signer wallet",
     txHash: "0x69f1203de9811b40c3a8d10e4472c8a1f0294e8c730a2b19d6f402a8c112b9e",
   },
 ];

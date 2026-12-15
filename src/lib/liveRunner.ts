@@ -85,12 +85,21 @@ export interface LiveRunnerStartParams {
 
 export type RunnerWorkerEvent =
   | { type: "seats"; seats: SeatState[] }
+  | { type: "queueState"; queuedRawIds: string[]; pendingDticketsCount: number }
   | { type: "status"; text: string }
   | { type: "gas"; gas: GasTelemetry }
   | { type: "runComplete"; run: RunRecord; finishedRawId: string }
   | { type: "beastCaptured"; beasts: BeastRecord[] }
   | { type: "beastsSwept"; count: number; txHash: string }
-  | { type: "dticketsRedeemed"; count: number; txHash: string }
+  | {
+      type: "dticketsRedeemed";
+      count: number;
+      rawIds: string[];
+      mission: MissionType;
+      targetLevel: number;
+      txHash: string;
+    }
+  | { type: "dticketsReady"; count: number }
   | { type: "survivingReady"; token: SurvivingRunToken }
   | {
       type: "survivingReturned";
@@ -309,6 +318,8 @@ export class LiveRunner {
   private pendingSettlements: PendingSettlement[] = [];
   private queue: QueuedMissionGame[] = [];
   private pendingDtickets: QueuedDticketBatch[] = [];
+  private inFlightMintCount = 0;
+  private openingRawId: string | null = null;
   private claimCache = new Map<string, { info: BeastStatusInfo; fetchedAt: number }>();
   private rpcErrorStreak = 0;
 
@@ -331,12 +342,17 @@ export class LiveRunner {
           seat.targetLevel = updated.targetLevel;
         }
       }
-      const activeIds = new Set(this.seats.map((s) => s.rawId));
+      const activeIds = new Set([
+        ...this.seats.map((s) => s.rawId),
+        ...this.finishedList.map((s) => s.rawId),
+        ...(this.openingRawId ? [this.openingRawId] : []),
+      ]);
       this.queue = params.queue.filter((item) => !activeIds.has(item.rawId));
       if (params.pendingDtickets && params.pendingDtickets.count > 0) {
         this.pendingDtickets.push(params.pendingDtickets);
       }
       this.emitSeats();
+      this.emitQueueState();
       this.emit({
         type: "status",
         text: `Applied updated live config & queue (${this.queue.length} pending${
@@ -355,6 +371,8 @@ export class LiveRunner {
       params.pendingDtickets && params.pendingDtickets.count > 0
         ? [params.pendingDtickets]
         : [];
+    this.inFlightMintCount = 0;
+    this.openingRawId = null;
     this.seats = [];
     this.finishedList = [];
     this.pendingReturns = [];
@@ -363,6 +381,7 @@ export class LiveRunner {
     this.paused = false;
     this.stopRequested = false;
     this.rpcErrorStreak = 0;
+    this.emitQueueState();
     void this.runLoop();
   }
 
@@ -413,10 +432,51 @@ export class LiveRunner {
     });
   }
 
+  private emitQueueState(): void {
+    const queuedRawIds = [
+      ...(this.openingRawId ? [this.openingRawId] : []),
+      ...this.queue.map((q) => q.rawId),
+    ];
+    const pendingDticketsCount =
+      this.inFlightMintCount +
+      this.pendingDtickets.reduce((s, d) => s + d.count, 0);
+    this.emit({
+      type: "queueState",
+      queuedRawIds,
+      pendingDticketsCount,
+    });
+  }
+
   private async sleepInterruptible(ms: number): Promise<void> {
     const end = Date.now() + ms;
     while (Date.now() < end && !this.stopRequested) {
       await new Promise((r) => setTimeout(r, Math.min(500, Math.max(0, end - Date.now()))));
+    }
+  }
+
+  private async waitForMintFinality(mintBlock: bigint, label: string): Promise<void> {
+    if (mintBlock <= 0n || !this.params) return;
+    const provider = createProvider(this.params.rpcUrl);
+    const targetBlock = mintBlock + BigInt(SETTLE_FINALITY_BLOCKS);
+    while (!this.stopRequested) {
+      const currentBlock = await provider
+        .getBlockNumber()
+        .then((b) => BigInt(b))
+        .catch(() => 0n);
+      if (currentBlock >= targetBlock) return;
+      if (currentBlock > 0n) {
+        const rem = Number(targetBlock - currentBlock);
+        this.emit({
+          type: "status",
+          text: `${label} (${rem} block${rem === 1 ? "" : "s"} left, ~${rem * 2}-${rem * 3}s)...`,
+        });
+      } else {
+        this.emit({
+          type: "status",
+          text: `${label} (waiting for Starknet 10-block finality)...`,
+        });
+      }
+      await this.sleepInterruptible(3_000);
     }
   }
 
@@ -426,6 +486,26 @@ export class LiveRunner {
     const dungeon = dungeonOf(rawId);
     if (!dungeon) throw new Error(`Unknown dungeon for game ${rawId}`);
     await ensureSettingsLoaded(params.rpcUrl, [rawId]);
+    if (dungeon === "beastMode") {
+      const provider = createProvider(params.rpcUrl);
+      const [mintRes, blockNum] = await Promise.all([
+        provider
+          .callContract({
+            contractAddress: GAME_CORE,
+            entrypoint: "minted_at_block_number",
+            calldata: [rawId],
+          })
+          .catch(() => ["0x0"]),
+        provider.getBlockNumber().catch(() => 0),
+      ]);
+      const mintBlock = BigInt(mintRes[0] ?? 0);
+      if (mintBlock > 0n && BigInt(blockNum) < mintBlock + BigInt(SETTLE_FINALITY_BLOCKS)) {
+        await this.waitForMintFinality(
+          mintBlock,
+          `Waiting for Beast Mode #${shortGameId(rawId)} stat-roll finality`
+        );
+      }
+    }
     const [{ packets, chain }, start] = await Promise.all([
       readTranscript(params.rpcUrl, rawId),
       readStartOf(params.rpcUrl, rawId),
@@ -918,6 +998,7 @@ export class LiveRunner {
               txHash: rt.lastTxHash || "0x0",
             };
             this.emit({ type: "runComplete", run: runRecord, finishedRawId: rt.rawId });
+            this.emitSeats();
 
             if (
               strategy.autoSweepBeasts &&
@@ -979,6 +1060,7 @@ export class LiveRunner {
               txHash: rt.lastTxHash || "0x0",
             };
             this.emit({ type: "runComplete", run: runRecord, finishedRawId: rt.rawId });
+            this.emitSeats();
             this.emit({
               type: "status",
               text: `Settlement failed on #${rt.shortId}: ${errMsg}. Open Beasts tab to retry claim.`,
@@ -1061,6 +1143,8 @@ export class LiveRunner {
           ).catch(() => ({ strk: 0, wei: 0n }));
 
           if (strk < strategy.strkFloor) {
+            const skipped = this.pendingDtickets.reduce((s, d) => s + d.count, 0);
+            if (skipped > 0) this.emit({ type: "dticketsReady", count: skipped });
             if (this.seats.length === 0 && this.queue.length === 0) {
               stopReason = `STRK balance (${strk.toFixed(2)}) is below safety floor (${strategy.strkFloor} STRK)`;
               break;
@@ -1070,10 +1154,13 @@ export class LiveRunner {
               text: `STRK floor reached (${strk.toFixed(2)} < ${strategy.strkFloor}): skipping DTICKET mint`,
             });
             this.pendingDtickets = [];
+            this.emitQueueState();
           } else {
             let abortForError = false;
             while (!this.stopRequested && !this.paused && this.pendingDtickets.length > 0) {
               const batch = this.pendingDtickets.shift()!;
+              this.inFlightMintCount = batch.count;
+              this.emitQueueState();
               try {
                 this.emit({
                   type: "status",
@@ -1086,10 +1173,11 @@ export class LiveRunner {
                   batch.count,
                   (text) => this.emit({ type: "status", text })
                 );
+                this.inFlightMintCount = 0;
                 if (res.rawIds.length === 0) {
                   this.emit({
                     type: "status",
-                    text: "Minted DTICKETs confirmed, but could not locate minted game IDs on RPC — rescan Wallet Games",
+                    text: "Minted DTICKETs confirmed, but could not locate minted game IDs on RPC - rescan Wallet Games",
                   });
                 } else {
                   for (const rawId of res.rawIds) {
@@ -1100,13 +1188,27 @@ export class LiveRunner {
                     });
                   }
                 }
+                this.emitQueueState();
                 this.emit({
                   type: "dticketsRedeemed",
                   count: res.count,
+                  rawIds: res.rawIds,
+                  mission: batch.mission,
+                  targetLevel: batch.targetLevel,
                   txHash: res.txHash,
                 });
                 this.emit({ type: "balanceRefresh" });
+                if (res.rawIds.length > 0 && res.mintBlock > 0n && !this.stopRequested) {
+                  await this.waitForMintFinality(
+                    res.mintBlock,
+                    `Minted ${res.count} Beast Mode game${res.count > 1 ? "s" : ""} - waiting for Starknet block finality before launching all runs`
+                  );
+                }
+                this.emit({ type: "dticketsReady", count: batch.count });
               } catch (err) {
+                this.inFlightMintCount = 0;
+                this.emitQueueState();
+                this.emit({ type: "dticketsReady", count: batch.count });
                 const msg = decodeRevertReason(err);
                 this.emit({
                   type: "status",
@@ -1144,6 +1246,7 @@ export class LiveRunner {
             while (!this.stopRequested && this.queue.length > 0 && this.seats.length < targetSeats) {
               const entry = this.queue.shift()!;
               const { rawId } = entry;
+              this.openingRawId = rawId;
               const idx = nextSeatIndex();
               usedSeatIndexes.add(idx);
               try {
@@ -1153,12 +1256,14 @@ export class LiveRunner {
                 });
                 const rt = await this.openSeatWithRetry(entry, idx);
                 usedSeatIndexes.delete(idx);
+                this.openingRawId = null;
 
                 if (rt.state.over) {
                   await this.queueDeadSeatSettlement(
                     rt,
                     `Already ended on-chain at Lv. ${rt.state.level}`
                   );
+                  this.emitQueueState();
                   continue;
                 }
 
@@ -1168,13 +1273,17 @@ export class LiveRunner {
                   !rt.state.beast
                 ) {
                   await this.handleTargetReached(rt);
+                  this.emitQueueState();
                   continue;
                 }
 
                 this.seats.push(rt);
                 this.emitSeats();
+                this.emitQueueState();
               } catch (err) {
                 usedSeatIndexes.delete(idx);
+                this.openingRawId = null;
+                this.emitQueueState();
                 this.emit({
                   type: "status",
                   text: `Skipped game ${rawId.slice(-8)}: ${decodeRevertReason(err)}`,
@@ -1553,7 +1662,12 @@ export class LiveRunner {
       this.running = false;
       this.paused = false;
       this.stopRequested = false;
+      this.queue = [];
+      this.pendingDtickets = [];
+      this.inFlightMintCount = 0;
+      this.openingRawId = null;
       this.emitSeats();
+      this.emitQueueState();
       this.emit({ type: "stopped", reason: stopReason });
     }
   }

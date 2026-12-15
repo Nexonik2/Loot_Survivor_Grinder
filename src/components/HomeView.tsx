@@ -1,5 +1,5 @@
 import { beastArt, icon, lootArt } from "../lib/art";
-import type { MissionType, NavTab, WalletProfile } from "../types/agent";
+import type { NavTab, WalletProfile } from "../types/agent";
 
 interface HomeViewProps {
   wallet: WalletProfile;
@@ -9,7 +9,6 @@ interface HomeViewProps {
   totalRunsCount: number;
   loadingChain?: boolean;
   onNavigate: (tab: NavTab) => void;
-  onStartMissionMode: (mission: MissionType) => void;
   onOpenWalletModal: () => void;
 }
 
@@ -30,7 +29,6 @@ export function HomeView({
   totalRunsCount,
   loadingChain = false,
   onNavigate,
-  onStartMissionMode,
   onOpenWalletModal,
 }: HomeViewProps) {
   const highlights = [
@@ -245,7 +243,7 @@ export function HomeView({
               <div className="relative z-10 mt-6 sm:mt-8">
                 <button
                   type="button"
-                  onClick={() => onStartMissionMode("beast_farm")}
+                  onClick={() => onNavigate("mission")}
                   className={`${BTN_HIGHLIGHT} w-full sm:w-auto`}
                 >
                   Set up Beast Farming
@@ -289,7 +287,7 @@ export function HomeView({
               <div className="relative z-10 mt-6 sm:mt-8">
                 <button
                   type="button"
-                  onClick={() => onStartMissionMode("level_grind")}
+                  onClick={() => onNavigate("mission")}
                   className={`${BTN_HIGHLIGHT} w-full sm:w-auto`}
                 >
                   Set up Leveling Skip

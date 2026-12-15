@@ -58,14 +58,20 @@ export async function waitForInclusionWithEvents(
   rpcUrl: string,
   txHash: string,
   timeoutMs = INCLUSION_TIMEOUT_MS
-): Promise<{ events: ReceiptEvent[] }> {
+): Promise<{ blockNumber: bigint; events: ReceiptEvent[] }> {
   const provider = createProvider(rpcUrl);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const receipt = await provider.getTransactionReceipt(txHash).catch(() => undefined);
     if (receipt?.isSuccess() && "block_hash" in receipt.value && receipt.value.block_hash) {
-      const val = receipt.value as unknown as { events?: ReceiptEvent[] };
-      return { events: val.events ?? [] };
+      const val = receipt.value as unknown as {
+        block_number?: number | string | bigint;
+        events?: ReceiptEvent[];
+      };
+      return {
+        blockNumber: BigInt(val.block_number ?? 0),
+        events: val.events ?? [],
+      };
     }
     if (receipt && (receipt.isReverted() || receipt.isError())) {
       throw new Error(`Transaction ${txHash} reverted on Starknet.`);
@@ -534,7 +540,7 @@ async function executeAndWaitWithReceipt(
   address: string,
   privateKey: string,
   calls: Call[]
-): Promise<{ txHash: string; events: ReceiptEvent[] }> {
+): Promise<{ txHash: string; blockNumber: bigint; events: ReceiptEvent[] }> {
   if (!(await isAccountDeployed(rpcUrl, address))) {
     throw new Error("Automation wallet must be deployed on Mainnet before sending transactions.");
   }
@@ -542,8 +548,8 @@ async function executeAndWaitWithReceipt(
   const account = new Account({ provider, address, signer: privateKey });
   const nonce = await provider.getNonceForAddress(address);
   const { transaction_hash } = await account.execute(calls, { tip: 0n, nonce });
-  const { events } = await waitForInclusionWithEvents(rpcUrl, transaction_hash);
-  return { txHash: transaction_hash, events };
+  const { blockNumber, events } = await waitForInclusionWithEvents(rpcUrl, transaction_hash);
+  return { txHash: transaction_hash, blockNumber, events };
 }
 
 async function executeAndWait(
@@ -639,7 +645,7 @@ export async function redeemDtickets(
   owner: string,
   count: number,
   onProgress?: (msg: string) => void
-): Promise<{ count: number; rawIds: string[]; txHash: string }> {
+): Promise<{ count: number; rawIds: string[]; mintBlock: bigint; txHash: string }> {
   if (!Number.isInteger(count) || count < 1) {
     throw new Error("Enter a valid ticket count (at least 1).");
   }
@@ -685,6 +691,7 @@ export async function redeemDtickets(
   let remaining = count;
   let batchNum = 0;
   let lastTxHash = "";
+  let lastMintBlock = 0n;
   while (remaining > 0) {
     batchNum += 1;
     const chunkCount = Math.min(remaining, MAX_REDEEM_PER_TX);
@@ -708,6 +715,9 @@ export async function redeemDtickets(
     ];
     const execRes = await executeAndWaitWithReceipt(rpcUrl, owner, privateKey, calls);
     lastTxHash = execRes.txHash;
+    if (execRes.blockNumber > lastMintBlock) {
+      lastMintBlock = execRes.blockNumber;
+    }
     for (const id of extractMintedGameIdsFromEvents(execRes.events, owner)) {
       if (!mintedSeen.has(id)) {
         mintedSeen.add(id);
@@ -731,7 +741,7 @@ export async function redeemDtickets(
     }
   }
 
-  return { count, rawIds: mintedIds, txHash: lastTxHash };
+  return { count, rawIds: mintedIds, mintBlock: lastMintBlock, txHash: lastTxHash };
 }
 
 export async function withdrawAllAssets(

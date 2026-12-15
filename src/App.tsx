@@ -45,7 +45,7 @@ import {
   connectStarknetAndCreate,
   type DiscoveredEvmWallet,
 } from "./lib/walletAuth";
-import { formatTimestamp, gameKey } from "./lib/contracts";
+import { formatTimestamp, gameKey, shortGameId } from "./lib/contracts";
 import {
   claimOutstandingGameBeasts,
   scanOutstandingBeastClaims,
@@ -119,6 +119,9 @@ export default function App() {
   const [liveRunnerRunning, setLiveRunnerRunning] = useState(false);
   const [liveRunnerPaused, setLiveRunnerPaused] = useState(false);
   const [liveStatusLine, setLiveStatusLine] = useState<string | null>(null);
+  const [mintingDticketsCount, setMintingDticketsCount] = useState(0);
+  const [workerQueuedRawIds, setWorkerQueuedRawIds] = useState<string[]>([]);
+  const [workerPendingDtickets, setWorkerPendingDtickets] = useState(0);
   const [queuedDtickets, setQueuedDtickets] = useState<{
     count: number;
     missionOverride?: MissionType;
@@ -139,6 +142,9 @@ export default function App() {
   const sessionRef = useRef<StoredAutomationSession | null>(null);
   const rpcRef = useRef<string>(INITIAL_STRATEGY.customRpcUrl);
   const claimsScanSeqRef = useRef(0);
+  const autoSelectMintedRef = useRef<
+    Map<string, { mission: MissionType; targetLevel: number }>
+  >(new Map());
 
   const [gas, setGas] = useState<GasTelemetry>(INITIAL_GAS);
   const [strategy, setStrategy] = useState<StrategyConfig>(INITIAL_STRATEGY);
@@ -230,7 +236,19 @@ export default function App() {
           setLiveOwnedGames((prev) => {
             const prevMap = new Map(prev.map((g) => [g.rawId ?? String(g.tokenId), g]));
             return scannedGames.map((g) => {
-              const old = prevMap.get(g.rawId ?? String(g.tokenId));
+              const key = g.rawId ?? String(g.tokenId);
+              const old = prevMap.get(key);
+              if (!old && g.rawId && autoSelectMintedRef.current.has(g.rawId)) {
+                const mintedMeta = autoSelectMintedRef.current.get(g.rawId)!;
+                autoSelectMintedRef.current.delete(g.rawId);
+                return {
+                  ...g,
+                  selected: true,
+                  missionOverride: mintedMeta.mission,
+                  targetLevelOverride:
+                    mintedMeta.mission === "level_grind" ? mintedMeta.targetLevel : undefined,
+                };
+              }
               return {
                 ...g,
                 selected: old?.selected ?? false,
@@ -294,7 +312,7 @@ export default function App() {
         const total = found.reduce((s, g) => s + g.claimableBeasts.length, 0);
         if (total > 0) {
           showToast(
-            `Found ${total} unclaimed beast${total > 1 ? "s" : ""} across ${found.length} ended run${found.length > 1 ? "s" : ""} — claim in Beasts tab`
+            `Found ${total} unclaimed beast${total > 1 ? "s" : ""} across ${found.length} ended run${found.length > 1 ? "s" : ""} - claim in Beasts tab`
           );
         } else if (!silent) {
           showToast("No unclaimed beasts found in ended games.");
@@ -439,6 +457,10 @@ export default function App() {
         case "seats":
           setLiveSeats(msg.seats);
           break;
+        case "queueState":
+          setWorkerQueuedRawIds(msg.queuedRawIds);
+          setWorkerPendingDtickets(msg.pendingDticketsCount);
+          break;
         case "status":
           setLiveStatusLine(msg.text);
           break;
@@ -462,11 +484,62 @@ export default function App() {
           showToast(`Auto-swept ${msg.count} beasts to your Loot Survivor account`);
           break;
         case "dticketsRedeemed":
+          setLiveWallet((w) => ({
+            ...w,
+            dticketBalance: Math.max(0, +(w.dticketBalance - msg.count).toFixed(4)),
+          }));
+          if (msg.rawIds.length > 0) {
+            const mintedTarget =
+              msg.mission === "level_grind" ? msg.targetLevel : undefined;
+            for (const rawId of msg.rawIds) {
+              autoSelectMintedRef.current.set(rawId, {
+                mission: msg.mission,
+                targetLevel: msg.targetLevel,
+              });
+            }
+            setLiveOwnedGames((prev) => {
+              const existingMap = new Map(
+                prev.filter((g) => g.rawId).map((g) => [g.rawId!, g])
+              );
+              const updated = prev.map((g) => {
+                if (!g.rawId || !msg.rawIds.includes(g.rawId)) return g;
+                autoSelectMintedRef.current.delete(g.rawId);
+                return {
+                  ...g,
+                  selected: true,
+                  missionOverride: msg.mission,
+                  targetLevelOverride: mintedTarget,
+                };
+              });
+              const missing: OwnedGameToken[] = msg.rawIds
+                .filter((rawId) => !existingMap.has(rawId))
+                .map((rawId) => {
+                  autoSelectMintedRef.current.delete(rawId);
+                  return {
+                    tokenId: shortGameId(rawId),
+                    rawId,
+                    dungeon: "beastMode",
+                    currentLevel: 1,
+                    moves: 0,
+                    selected: true,
+                    missionOverride: msg.mission,
+                    targetLevelOverride: mintedTarget,
+                    previewGear: ["40 Starting Gold", "12 Rolled Stats"],
+                    estimatedValueNote: "Beast Mode",
+                  };
+                });
+              return missing.length > 0 ? [...missing, ...updated] : updated;
+            });
+          }
           showToast(
-            `Minted ${msg.count} Beast Mode game${msg.count > 1 ? "s" : ""} from DTICKETs (tx ${msg.txHash.slice(0, 10)}...)`
+            `Minted ${msg.count} Beast Mode game${msg.count > 1 ? "s" : ""} - waiting ~25s for Starknet stat-roll finality`
           );
           break;
+        case "dticketsReady":
+          setMintingDticketsCount((prev) => Math.max(0, prev - msg.count));
+          break;
         case "runComplete":
+          setLiveSeats((prev) => prev.filter((s) => s.rawId !== msg.finishedRawId));
           setLiveRuns((prev) => [
             msg.run,
             ...prev.filter((r) =>
@@ -522,6 +595,10 @@ export default function App() {
         case "stopped":
           setLiveRunnerRunning(false);
           setLiveRunnerPaused(false);
+          setMintingDticketsCount(0);
+          setWorkerQueuedRawIds([]);
+          setWorkerPendingDtickets(0);
+          autoSelectMintedRef.current.clear();
           setLiveStatusLine(msg.reason);
           showToast(msg.reason);
           if (sessionRef.current) {
@@ -640,6 +717,10 @@ export default function App() {
       const next = !prev;
       setInspectedSeat(null);
       setQueuedDtickets({ count: 0 });
+      setMintingDticketsCount(0);
+      setWorkerQueuedRawIds([]);
+      setWorkerPendingDtickets(0);
+      autoSelectMintedRef.current.clear();
       showToast(
         next
           ? "Mock Data enabled: showing simulated runs, seats, and beasts"
@@ -792,6 +873,10 @@ export default function App() {
     setLiveHeldBeastCount(0);
     setPendingClaims([]);
     setQueuedDtickets({ count: 0 });
+    setMintingDticketsCount(0);
+    setWorkerQueuedRawIds([]);
+    setWorkerPendingDtickets(0);
+    autoSelectMintedRef.current.clear();
     setChainHydrated(false);
     setHistoryHydrated(true);
     showToast("Disconnected & cleared browser automation session");
@@ -858,7 +943,19 @@ export default function App() {
       setLiveOwnedGames((prev) => {
         const prevMap = new Map(prev.map((g) => [g.rawId ?? String(g.tokenId), g]));
         return games.map((g) => {
-          const old = prevMap.get(g.rawId ?? String(g.tokenId));
+          const key = g.rawId ?? String(g.tokenId);
+          const old = prevMap.get(key);
+          if (!old && g.rawId && autoSelectMintedRef.current.has(g.rawId)) {
+            const mintedMeta = autoSelectMintedRef.current.get(g.rawId)!;
+            autoSelectMintedRef.current.delete(g.rawId);
+            return {
+              ...g,
+              selected: true,
+              missionOverride: mintedMeta.mission,
+              targetLevelOverride:
+                mintedMeta.mission === "level_grind" ? mintedMeta.targetLevel : undefined,
+            };
+          }
           return {
             ...g,
             selected: old?.selected ?? false,
@@ -1276,7 +1373,10 @@ export default function App() {
   };
 
   const handleAddDticketsToSchedule = (addCount: number) => {
-    const maxWhole = Math.floor(wallet.dticketBalance);
+    const maxWhole = Math.max(
+      0,
+      Math.floor(wallet.dticketBalance) - (useMockData ? 0 : workerPendingDtickets)
+    );
     if (maxWhole <= 0 || addCount < 1) return;
     setQueuedDtickets((prev) => ({
       ...prev,
@@ -1368,7 +1468,7 @@ export default function App() {
       }));
     const ticketCount = Math.min(
       queuedDtickets.count,
-      Math.floor(liveWallet.dticketBalance)
+      Math.max(0, Math.floor(liveWallet.dticketBalance) - workerPendingDtickets)
     );
     if (queue.length + ticketCount === 0) {
       setActiveTab("arena");
@@ -1396,6 +1496,8 @@ export default function App() {
 
     const wasRunning = liveRunnerRunning;
     if (!wasRunning) {
+      setWorkerQueuedRawIds(queue.map((q) => q.rawId));
+      setWorkerPendingDtickets(ticketCount);
       setLiveSessionStats({
         scheduledTotal: queue.length + ticketCount,
         completed: 0,
@@ -1437,6 +1539,7 @@ export default function App() {
     };
     workerRef.current.postMessage(cmd);
     if (ticketCount > 0) {
+      setMintingDticketsCount((prev) => prev + ticketCount);
       setQueuedDtickets({ count: 0 });
     }
     setActiveTab("arena");
@@ -1557,11 +1660,6 @@ export default function App() {
       },
     }));
     showToast(`Reset ${DUNGEON_META[dungeon].label} tuning to "${preset.label}" defaults`);
-  };
-
-  const handleStartMissionMode = (mission: MissionType) => {
-    setStrategy((prev) => ({ ...prev, mission }));
-    setActiveTab("mission");
   };
 
   const handleReturnSeat = async (gameId: number) => {
@@ -1770,7 +1868,6 @@ export default function App() {
             totalRunsCount={runs.length}
             loadingChain={isInitialChainLoading}
             onNavigate={setActiveTab}
-            onStartMissionMode={handleStartMissionMode}
             onOpenWalletModal={() => {
               setWalletModalError(null);
               setWalletModalOpen(true);
@@ -1785,17 +1882,29 @@ export default function App() {
               ).length;
               const effectiveQueuedTickets = Math.min(
                 queuedDtickets.count,
-                Math.floor(wallet.dticketBalance)
+                Math.max(
+                  0,
+                  Math.floor(wallet.dticketBalance) -
+                    (useMockData ? 0 : workerPendingDtickets)
+                )
               );
+              const liveQueuedCount = workerQueuedRawIds.length + workerPendingDtickets;
+              const sessionQueued = useMockData
+                ? pendingCount + effectiveQueuedTickets
+                : liveRunnerRunning
+                  ? liveQueuedCount
+                  : pendingCount + effectiveQueuedTickets;
               const sessionTotal = useMockData
                 ? seats.length + pendingCount + effectiveQueuedTickets
-                : Math.max(
-                    liveSessionStats.scheduledTotal,
-                    liveSessionStats.completed +
-                      seats.length +
-                      pendingCount +
-                      effectiveQueuedTickets
-                  );
+                : liveRunnerRunning
+                  ? liveSessionStats.completed + seats.length + liveQueuedCount
+                  : Math.max(
+                      liveSessionStats.scheduledTotal,
+                      liveSessionStats.completed +
+                        seats.length +
+                        pendingCount +
+                        effectiveQueuedTickets
+                    );
               return (
               <ArenaView
                 seats={seats}
@@ -1812,6 +1921,8 @@ export default function App() {
                 walletDeployed={wallet.burnerDeployed}
                 strkBalance={wallet.strkBalance}
                 dticketBalance={wallet.dticketBalance}
+                mintingDticketsCount={!useMockData ? mintingDticketsCount : 0}
+                pendingWorkerDticketsCount={!useMockData ? workerPendingDtickets : 0}
                 queuedDticketsCount={effectiveQueuedTickets}
                 queuedDticketsMission={queuedDtickets.missionOverride}
                 queuedDticketsTargetLevel={queuedDtickets.targetLevelOverride}
@@ -1825,6 +1936,7 @@ export default function App() {
                 sessionReturned={useMockData ? 0 : liveSessionStats.returned}
                 sessionDied={useMockData ? 0 : liveSessionStats.died}
                 sessionTotal={sessionTotal}
+                sessionQueued={sessionQueued}
                 sessionCompletedSpentStrk={
                   useMockData ? 0 : liveSessionStats.completedSpentStrk
                 }

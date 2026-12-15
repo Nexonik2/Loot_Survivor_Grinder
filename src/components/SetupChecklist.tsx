@@ -167,7 +167,7 @@ export function SetupChecklist({
                 : !walletConnected
                   ? "Requires connected wallet"
                   : !burnerDeployed && strkBalance >= 0.25
-                    ? `${strkBalance.toFixed(2)} STRK funded — ready to deploy.`
+                    ? `${strkBalance.toFixed(2)} STRK funded - ready to deploy.`
                     : !burnerDeployed
                       ? "Send ≥0.5 STRK to deploy"
                       : `Deposit STRK (floor: ${strkFloor})`}
