@@ -1,5 +1,6 @@
 import { Menu, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { GAS_PRESETS } from "../data/mockState";
 import { icon } from "../lib/art";
 import type { GasTelemetry, NavTab, WalletProfile } from "../types/agent";
 import { shortAddr } from "./ui/Badges";
@@ -9,6 +10,7 @@ interface TopBarProps {
   onSelectTab: (tab: NavTab) => void;
   activeSeatsCount: number;
   heldBeastsCount: number;
+  unclaimedBeastsCount?: number;
   beastBatchSize: number;
   survivingReturnsCount: number;
   gas: GasTelemetry;
@@ -19,6 +21,7 @@ interface TopBarProps {
   onToggleMockData: () => void;
   onOpenWalletModal: () => void;
   onJumpToGas: () => void;
+  onSelectGasLimits: (maxL2Gfri: number, maxL1DataGfri: number) => void;
 }
 
 export function TopBar({
@@ -26,6 +29,7 @@ export function TopBar({
   onSelectTab,
   activeSeatsCount,
   heldBeastsCount,
+  unclaimedBeastsCount = 0,
   beastBatchSize,
   survivingReturnsCount,
   gas,
@@ -36,8 +40,29 @@ export function TopBar({
   onToggleMockData,
   onOpenWalletModal,
   onJumpToGas,
+  onSelectGasLimits,
 }: TopBarProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [gasPopoverOpen, setGasPopoverOpen] = useState(false);
+  const gasPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!gasPopoverOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (gasPopoverRef.current && !gasPopoverRef.current.contains(e.target as Node)) {
+        setGasPopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setGasPopoverOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [gasPopoverOpen]);
 
   const gasStyle: Record<
     GasTelemetry["status"],
@@ -71,9 +96,15 @@ export function TopBar({
   const currentGasStyle = gasStyle[gas.status];
   const l2Ratio = maxL2Gfri > 0 ? gas.l2Gfri / maxL2Gfri : 0;
   const l1Ratio = maxL1DataGfri > 0 ? gas.l1DataGfri / maxL1DataGfri : 0;
-  const gasLimitPct = Math.round(Math.max(l2Ratio, l1Ratio) * 100);
 
-  const navItems: { id: NavTab; label: string; count?: string }[] = [
+  const walletAttentionParts: string[] = [];
+  if (unclaimedBeastsCount > 0) walletAttentionParts.push(`${unclaimedBeastsCount} unclaimed beasts`);
+  if (heldBeastsCount > 0) walletAttentionParts.push(`${heldBeastsCount} held beasts to sweep`);
+  if (survivingReturnsCount > 0) walletAttentionParts.push(`${survivingReturnsCount} surviving games to return`);
+  const walletHasAttention = walletAttentionParts.length > 0;
+  const walletTitle = walletHasAttention ? `Ready: ${walletAttentionParts.join(" · ")}` : undefined;
+
+  const navItems: { id: NavTab; label: string; count?: string; highlight?: boolean; title?: string }[] = [
     { id: "home", label: "Overview" },
     {
       id: "arena",
@@ -84,7 +115,8 @@ export function TopBar({
     {
       id: "vault",
       label: "Wallet",
-      count: survivingReturnsCount > 0 ? `${survivingReturnsCount}` : undefined,
+      highlight: walletHasAttention,
+      title: walletTitle,
     },
     {
       id: "beasts",
@@ -127,12 +159,18 @@ export function TopBar({
                 key={item.id}
                 type="button"
                 onClick={() => handleNav(item.id)}
+                title={item.title}
                 className={`inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 font-mono-num text-xs font-medium tracking-wide transition-colors cursor-pointer ${
                   active
                     ? "bg-[#80ff00]/12 text-[#80ff00] border border-[#80ff00]/45 shadow-[inset_0_1px_0_rgba(128,255,0,0.28)]"
-                    : "border border-transparent text-[#98a296] hover:border-[#243622] hover:bg-[#0b110b] hover:text-[#f4f7f3]"
+                    : item.highlight
+                      ? "border border-amber-400/50 bg-amber-400/10 text-amber-300 hover:border-amber-400/80 hover:bg-amber-400/15"
+                      : "border border-transparent text-[#98a296] hover:border-[#243622] hover:bg-[#0b110b] hover:text-[#f4f7f3]"
                 }`}
               >
+                {item.highlight && !active && (
+                  <span className="h-1.5 w-1.5 bg-amber-400" />
+                )}
                 <span>{item.label}</span>
                 {item.count && (
                   <span
@@ -178,16 +216,142 @@ export function TopBar({
             </span>
           </button>
 
-          {/* Gas Status */}
-          <button
-            type="button"
-            onClick={onJumpToGas}
-            title={`Starknet Gas (${currentGasStyle.label}) · ${gasLimitPct}% of auto-pause limit · L2: ${gas.l2Gfri.toFixed(1)}/${maxL2Gfri} gfri · L1 Data: ${gas.l1DataGfri.toFixed(1)}/${maxL1DataGfri} gfri`}
-            className={`hidden md:inline-flex items-center gap-2 rounded-[2px] border px-2.5 py-1.5 font-mono-num text-[11px] transition-colors cursor-pointer ${currentGasStyle.pill}`}
-          >
-            <span className={`h-1.5 w-1.5 ${currentGasStyle.dot}`} />
-            <span>{currentGasStyle.pillText}</span>
-          </button>
+          {/* Gas Status + Interactive Popover */}
+          <div className="relative" ref={gasPopoverRef}>
+            <button
+              type="button"
+              onClick={() => {
+                setGasPopoverOpen((v) => !v);
+                setMobileNavOpen(false);
+              }}
+              aria-expanded={gasPopoverOpen}
+              aria-label={`Starknet Gas (${currentGasStyle.label}) — click for live L2 and L1 gas details`}
+              className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-[2px] border px-2 sm:px-2.5 py-1.5 font-mono-num text-[11px] transition-colors cursor-pointer ${currentGasStyle.pill}`}
+            >
+              <span className={`h-1.5 w-1.5 ${currentGasStyle.dot}`} />
+              <span className="hidden sm:inline">{currentGasStyle.pillText}</span>
+              <span className="sm:hidden">GAS</span>
+            </button>
+
+            {gasPopoverOpen && (
+              <div className="sharp-surface absolute right-0 mt-2 w-72 sm:w-80 p-4 shadow-2xl z-50 space-y-3.5">
+                <div className="flex items-center justify-between gap-2 border-b border-[#182218] pb-2.5">
+                  <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.14em] text-[#80ff00]">
+                    STARKNET NETWORK GAS
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-[2px] border px-1.5 py-0.5 font-mono-num text-[9px] font-bold uppercase ${currentGasStyle.pill}`}
+                  >
+                    <span className={`h-1.5 w-1.5 ${currentGasStyle.dot}`} />
+                    {currentGasStyle.label}
+                  </span>
+                </div>
+
+                {/* Live L2 & L1 Data Gas Bars */}
+                <div className="space-y-2.5">
+                  {[
+                    {
+                      label: "L2 GAS",
+                      current: gas.l2Gfri,
+                      max: maxL2Gfri,
+                      ratio: l2Ratio,
+                    },
+                    {
+                      label: "L1 DATA GAS",
+                      current: gas.l1DataGfri,
+                      max: maxL1DataGfri,
+                      ratio: l1Ratio,
+                    },
+                  ].map((m) => {
+                    const over = m.max > 0 && m.current > m.max;
+                    const warn = !over && m.ratio >= 0.8;
+                    const pct = Math.min(100, Math.max(4, Math.round(m.ratio * 100)));
+                    return (
+                      <div key={m.label} className="space-y-1">
+                        <div className="flex items-center justify-between font-mono-num text-[11px]">
+                          <span className="text-[#8a9488]">{m.label}</span>
+                          <span
+                            className={`font-semibold ${
+                              over
+                                ? "text-[#ff7070]"
+                                : warn
+                                  ? "text-amber-300"
+                                  : "text-[#f4f7f3]"
+                            }`}
+                          >
+                            {m.current.toFixed(1)} / {m.max} gfri
+                            {over && (
+                              <span className="ml-1.5 rounded-[2px] border border-[#ff4d4d]/50 bg-[#ff4d4d]/15 px-1 py-0.2 text-[9px] font-bold text-[#ff7070]">
+                                OVER
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden border border-[#1d2b1c] bg-black">
+                          <div
+                            className={`h-full transition-all duration-300 ${
+                              over
+                                ? "bg-[#ff4d4d]"
+                                : warn
+                                  ? "bg-amber-400"
+                                  : "bg-[#80ff00]"
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between font-mono-num text-[10px] text-[#7a8478]">
+                  <span>Est. ~{gas.estStrkPerMove.toFixed(4)} STRK/move</span>
+                  <span>Updated {gas.updatedAt}</span>
+                </div>
+
+                {/* Quick Limit Presets */}
+                <div className="space-y-1.5 border-t border-[#182218] pt-2.5">
+                  <div className="font-mono-num text-[9px] font-semibold uppercase tracking-wider text-[#7a8478]">
+                    QUICK AUTO-PAUSE LIMIT
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {GAS_PRESETS.map((gp) => {
+                      const isMatch =
+                        gp.maxL2 === maxL2Gfri && gp.maxL1Data === maxL1DataGfri;
+                      return (
+                        <button
+                          key={gp.id}
+                          type="button"
+                          onClick={() => onSelectGasLimits(gp.maxL2, gp.maxL1Data)}
+                          className={`rounded-[2px] border px-2 py-1.5 text-center font-mono-num text-[10px] font-semibold transition-colors cursor-pointer ${
+                            isMatch
+                              ? "border-[#80ff00]/65 bg-[#0b150b] text-[#80ff00]"
+                              : "border-[#1d2b1c] bg-black text-[#98a296] hover:border-[#2e442c] hover:text-[#f4f7f3]"
+                          }`}
+                        >
+                          <div>{gp.label}</div>
+                          <div className="text-[9px] opacity-75">
+                            {gp.maxL2}/{gp.maxL1Data}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGasPopoverOpen(false);
+                    onJumpToGas();
+                  }}
+                  className="w-full rounded-[2px] border border-[#243622] bg-black px-3 py-1.5 font-mono-num text-[11px] font-semibold text-[#80ff00] hover:border-[#80ff00]/60 hover:bg-[#0b150b] transition-colors cursor-pointer"
+                >
+                  Gas Limits &amp; RPC →
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Primary Wallet Button */}
           <button
@@ -232,13 +396,21 @@ export function TopBar({
                   key={item.id}
                   type="button"
                   onClick={() => handleNav(item.id)}
+                  title={item.title}
                   className={`flex items-center justify-between rounded-[2px] border px-3 py-2 font-mono-num text-xs font-medium transition-colors cursor-pointer ${
                     active
                       ? "border-[#80ff00]/50 bg-[#80ff00]/12 text-[#80ff00]"
-                      : "border-[#1d2b1c] bg-black text-[#a5afa3] hover:border-[#80ff00]/40 hover:text-[#f4f7f3]"
+                      : item.highlight
+                        ? "border-amber-400/50 bg-amber-400/10 text-amber-300 hover:border-amber-400/80"
+                        : "border-[#1d2b1c] bg-black text-[#a5afa3] hover:border-[#80ff00]/40 hover:text-[#f4f7f3]"
                   }`}
                 >
-                  <span>{item.label}</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    {item.highlight && !active && (
+                      <span className="h-1.5 w-1.5 bg-amber-400" />
+                    )}
+                    <span>{item.label}</span>
+                  </span>
                   {item.count && (
                     <span className="text-[10px] opacity-80">[{item.count}]</span>
                   )}

@@ -154,7 +154,11 @@ export function plan(s: State): Plan {
       ]);
     const theirs = blows(s.hits.theirs);
     const flee = s.stats.dexterity >= s.level ? 1 : s.stats.dexterity / s.level;
-    const collectable = s.beast.specialPrefix != null && s.beast.isCollectable;
+    const collectable =
+      s.beast.specialPrefix != null &&
+      (s.beast.captureStatus
+        ? s.beast.captureStatus === "capturable" || s.beast.captureStatus === "evolving"
+        : s.beast.isCollectable);
     const risk = !collectable
       ? RULES.fightRisk
       : s.beast.tier <= 2
@@ -233,9 +237,13 @@ export function plan(s: State): Plan {
     }
     const attack: Action = win > SURE ? { type: "attack" } : { type: "attack", tillHealth: s.health - 1 };
     const tag = s.beast.specialPrefix
-      ? collectable
-        ? ` [claimable T${s.beast.tier}, risk ${pct(risk)}]`
-        : ` [already claimed, risk ${pct(risk)}]`
+      ? s.beast.captureStatus === "evolving"
+        ? ` [evolving · yoinkable T${s.beast.tier}, risk ${pct(risk)}]`
+        : collectable
+          ? ` [capturable T${s.beast.tier}, risk ${pct(risk)}]`
+          : s.beast.isOwnEvolution
+            ? ` [your evolving beast, risk ${pct(risk)}]`
+            : ` [uncapturable, risk ${pct(risk)}]`
       : "";
     return {
       actions: [fight ? attack : { type: "flee" }],

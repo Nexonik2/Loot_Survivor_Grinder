@@ -33,6 +33,7 @@ import {
   resolveLootSurvivorGameAccount,
   returnGameNfts,
   scanOwnedGameNfts,
+  sendStrkTip,
   sweepAllBeasts,
   verifyDestinationAddress,
   withdrawAllAssets,
@@ -42,7 +43,11 @@ import {
   connectStarknetAndCreate,
   type DiscoveredEvmWallet,
 } from "./lib/walletAuth";
-import { gameKey } from "./lib/contracts";
+import { formatTimestamp, gameKey } from "./lib/contracts";
+import {
+  claimOutstandingGameBeasts,
+  scanOutstandingBeastClaims,
+} from "./lib/settlement";
 import type {
   QueuedMissionGame,
   RunnerWorkerCommand,
@@ -70,6 +75,7 @@ import type {
   ModePolicyParams,
   NavTab,
   OwnedGameToken,
+  PendingClaimGame,
   RiskProfileId,
   RunRecord,
   SeatState,
@@ -96,6 +102,9 @@ export default function App() {
   const [liveOwnedGames, setLiveOwnedGames] = useState<OwnedGameToken[]>([]);
   const [liveAllHeldGameIds, setLiveAllHeldGameIds] = useState<string[]>([]);
   const [liveHeldBeastCount, setLiveHeldBeastCount] = useState(0);
+  const [pendingClaims, setPendingClaims] = useState<PendingClaimGame[]>([]);
+  const [scanningClaims, setScanningClaims] = useState(false);
+  const [claimingStatus, setClaimingStatus] = useState<string | null>(null);
   const [liveSeats, setLiveSeats] = useState<SeatState[]>([]);
   const [liveRuns, setLiveRuns] = useState<RunRecord[]>([]);
   const [liveBeasts, setLiveBeasts] = useState<BeastRecord[]>([]);
@@ -118,6 +127,7 @@ export default function App() {
   const wakeLockRef = useRef<WakeLockController | null>(null);
   const sessionRef = useRef<StoredAutomationSession | null>(null);
   const rpcRef = useRef<string>(INITIAL_STRATEGY.customRpcUrl);
+  const claimsScanSeqRef = useRef(0);
 
   const [gas, setGas] = useState<GasTelemetry>(INITIAL_GAS);
   const [strategy, setStrategy] = useState<StrategyConfig>(INITIAL_STRATEGY);
@@ -247,6 +257,41 @@ export default function App() {
     rpcRef.current = strategy.customRpcUrl;
   }, [storedSession, strategy.customRpcUrl]);
 
+  const runClaimsScan = useCallback(
+    async (session: StoredAutomationSession, rpcUrl: string, silent = false) => {
+      const seq = ++claimsScanSeqRef.current;
+      setScanningClaims(true);
+      try {
+        const found = await scanOutstandingBeastClaims(
+          rpcUrl,
+          session.automationAddress,
+          session.destinationAddress,
+          silent ? undefined : (msg) => setClaimingStatus(msg)
+        );
+        if (claimsScanSeqRef.current !== seq) return;
+        setPendingClaims(found);
+        const total = found.reduce((s, g) => s + g.claimableBeasts.length, 0);
+        if (total > 0) {
+          showToast(
+            `Found ${total} unclaimed beast${total > 1 ? "s" : ""} across ${found.length} ended run${found.length > 1 ? "s" : ""} — claim in Beasts tab`
+          );
+        } else if (!silent) {
+          showToast("No unclaimed beasts found in ended games.");
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast(extractErrorMessage(err, "Failed to scan unclaimed beasts."));
+        }
+      } finally {
+        if (claimsScanSeqRef.current === seq) {
+          setScanningClaims(false);
+          if (!silent) setClaimingStatus(null);
+        }
+      }
+    },
+    [showToast]
+  );
+
   // Restore persisted strategy & IndexedDB session on mount
   useEffect(() => {
     let active = true;
@@ -288,12 +333,13 @@ export default function App() {
           })
           .catch(() => undefined);
         refreshLiveChainState(session, INITIAL_STRATEGY.customRpcUrl);
+        void runClaimsScan(session, INITIAL_STRATEGY.customRpcUrl, true);
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [refreshLiveChainState]);
+  }, [refreshLiveChainState, runClaimsScan]);
 
   // Persist strategy edits cleanly after initial load
   useEffect(() => {
@@ -583,6 +629,7 @@ export default function App() {
     setLiveFinishedGameIds(hist?.finishedGameIds ?? []);
     setLiveSurvivingReturns(hist?.survivingReturns ?? []);
     await refreshLiveChainState(session, strategy.customRpcUrl);
+    void runClaimsScan(session, strategy.customRpcUrl, true);
   };
 
   const handleConnectEvm = async (picked: DiscoveredEvmWallet) => {
@@ -672,6 +719,7 @@ export default function App() {
     setLiveOwnedGames([]);
     setLiveAllHeldGameIds([]);
     setLiveHeldBeastCount(0);
+    setPendingClaims([]);
     showToast("Disconnected & cleared browser automation session");
   };
 
@@ -712,6 +760,7 @@ export default function App() {
     setVaultBusy("refresh");
     try {
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+      void runClaimsScan(storedSession, strategy.customRpcUrl, true);
       showToast("Refreshed Mainnet STRK, beasts & owned games");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Refresh failed.");
@@ -794,6 +843,112 @@ export default function App() {
     }
   };
 
+  const applyClaimResult = useCallback(
+    (
+      game: PendingClaimGame,
+      res: Awaited<ReturnType<typeof claimOutstandingGameBeasts>>
+    ) => {
+      if (res.claimedBeasts.length > 0) {
+        setLiveBeasts((prev) => {
+          const seen = new Set(prev.map((b) => b.id));
+          const fresh = res.claimedBeasts.filter((b) => !seen.has(b.id));
+          return [...fresh, ...prev];
+        });
+        setLiveRuns((prev) =>
+          prev.map((r) => {
+            const match = r.rawId ? r.rawId === game.rawId : r.id === game.gameId;
+            if (!match) return r;
+            return {
+              ...r,
+              claimed: r.claimed + res.claimedBeasts.length,
+              unclaimedCount: undefined,
+              settlementError: undefined,
+              settlementStrk: +(r.settlementStrk + res.settlementStrk).toFixed(4),
+              totalStrk: +(r.totalStrk + res.settlementStrk).toFixed(4),
+              beasts: [...r.beasts, ...res.runBeasts],
+              txHash: res.lastTxHash || r.txHash,
+            };
+          })
+        );
+      }
+      setPendingClaims((prev) => prev.filter((g) => g.rawId !== game.rawId));
+    },
+    []
+  );
+
+  const handleScanOutstandingClaims = async () => {
+    if (useMockData) {
+      showToast("Preview: No unclaimed mock beasts pending");
+      return;
+    }
+    if (!storedSession) {
+      showToast("Connect a wallet first to scan for unclaimed beasts.");
+      return;
+    }
+    await runClaimsScan(storedSession, strategy.customRpcUrl, false);
+  };
+
+  const handleClaimOutstandingGame = async (game: PendingClaimGame) => {
+    if (!storedSession || useMockData) return;
+    setClaimingStatus(`Preparing settlement for Game #${game.gameId}...`);
+    try {
+      const res = await claimOutstandingGameBeasts(
+        strategy.customRpcUrl,
+        storedSession.privateKey,
+        storedSession.automationAddress,
+        storedSession.destinationAddress,
+        game,
+        (msg) => setClaimingStatus(msg)
+      );
+      applyClaimResult(game, res);
+      if (res.claimedBeasts.length > 0) {
+        showToast(
+          `Claimed ${res.claimedBeasts.length} beast${res.claimedBeasts.length > 1 ? "s" : ""} from Game #${game.gameId}!`
+        );
+      } else {
+        showToast(`Game #${game.gameId} had no remaining claimable beasts.`);
+      }
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+    } catch (err) {
+      showToast(extractErrorMessage(err, `Failed to claim beasts from #${game.gameId}.`));
+    } finally {
+      setClaimingStatus(null);
+    }
+  };
+
+  const handleClaimAllOutstanding = async () => {
+    if (!storedSession || useMockData || pendingClaims.length === 0) return;
+    let totalClaimed = 0;
+    const list = [...pendingClaims];
+    for (let i = 0; i < list.length; i++) {
+      const game = list[i];
+      setClaimingStatus(
+        `Claiming Game #${game.gameId} (${i + 1}/${list.length})...`
+      );
+      try {
+        const res = await claimOutstandingGameBeasts(
+          strategy.customRpcUrl,
+          storedSession.privateKey,
+          storedSession.automationAddress,
+          storedSession.destinationAddress,
+          game,
+          (msg) => setClaimingStatus(`[${i + 1}/${list.length}] ${msg}`)
+        );
+        applyClaimResult(game, res);
+        totalClaimed += res.claimedBeasts.length;
+      } catch (err) {
+        showToast(
+          `Game #${game.gameId}: ${extractErrorMessage(err, "Claim failed")}`
+        );
+      }
+    }
+    setClaimingStatus(null);
+    if (totalClaimed > 0) {
+      showToast(`Successfully claimed ${totalClaimed} beast${totalClaimed > 1 ? "s" : ""}!`);
+    }
+    await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+  };
+
   const handleSweepBeasts = async () => {
     if (useMockData) {
       if (heldBeastsCount === 0) return;
@@ -859,6 +1014,40 @@ export default function App() {
     }
   };
 
+  const handleReturnPlayableGames = async () => {
+    if (useMockData) {
+      if (mockOwnedGames.length === 0) return;
+      const count = mockOwnedGames.length;
+      setMockOwnedGames([]);
+      showToast(`Preview: Returned ${count} playable game NFTs to your destination wallet`);
+      return;
+    }
+    if (!storedSession) return;
+    const rawIds = visibleLiveOwnedGames
+      .map((g) => g.rawId)
+      .filter((x): x is string => Boolean(x));
+    if (rawIds.length === 0) {
+      showToast("No playable game NFTs held in automation wallet.");
+      return;
+    }
+    setVaultBusy("return_playable_games");
+    try {
+      const { count, txHash } = await returnGameNfts(
+        strategy.customRpcUrl,
+        storedSession.privateKey,
+        storedSession.automationAddress,
+        storedSession.destinationAddress,
+        rawIds
+      );
+      showToast(`Returned ${count} playable game NFTs (tx ${txHash.slice(0, 10)}...)`);
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Return playable games failed."));
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
   const handleWithdrawAll = async () => {
     if (useMockData) {
       showToast("Preview: Full sweep simulation complete");
@@ -879,6 +1068,34 @@ export default function App() {
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
       showToast(extractErrorMessage(err, "Withdraw All failed."));
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleSendDevTip = async (amountStrk: number): Promise<string> => {
+    if (useMockData) {
+      setMockWallet((w) => ({
+        ...w,
+        strkBalance: Math.max(0, +(w.strkBalance - amountStrk).toFixed(4)),
+      }));
+      showToast(`Preview: Sent ${amountStrk} STRK tip to LS Grinder developer`);
+      return "0xmocktip";
+    }
+    if (!storedSession) {
+      throw new Error("Connect your wallet first.");
+    }
+    setVaultBusy("tip");
+    try {
+      const res = await sendStrkTip(
+        strategy.customRpcUrl,
+        storedSession.privateKey,
+        storedSession.automationAddress,
+        amountStrk
+      );
+      showToast(`Thank you! Sent ${res.amountStrk} STRK tip (tx ${res.txHash.slice(0, 10)}...)`);
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+      return res.txHash;
     } finally {
       setVaultBusy(null);
     }
@@ -1154,7 +1371,7 @@ export default function App() {
         setMockRuns((prev) => [
           {
             id: seat.gameId,
-            startedAt: "Just now",
+            startedAt: formatTimestamp(),
             dungeon: seat.dungeon,
             bagId: seat.bagId,
             mission: "level_grind",
@@ -1208,7 +1425,7 @@ export default function App() {
           {
             id: gameId,
             rawId,
-            startedAt: "Just now",
+            startedAt: formatTimestamp(),
             dungeon: (seat ?? token)!.dungeon,
             bagId: (seat ?? token)!.bagId,
             mission: "level_grind",
@@ -1305,6 +1522,11 @@ export default function App() {
         onSelectTab={setActiveTab}
         activeSeatsCount={activeSeatsCount}
         heldBeastsCount={heldBeastsCount}
+        unclaimedBeastsCount={
+          useMockData
+            ? 0
+            : pendingClaims.reduce((s, g) => s + g.claimableBeasts.length, 0)
+        }
         beastBatchSize={strategy.beastBatchSize}
         survivingReturnsCount={survivingReturns.length}
         gas={gas}
@@ -1317,7 +1539,19 @@ export default function App() {
           setWalletModalError(null);
           setWalletModalOpen(true);
         }}
-        onJumpToGas={() => setActiveTab("mission")}
+        onJumpToGas={() => {
+          setActiveTab("mission");
+          setTimeout(() => {
+            document.getElementById("gas-protection")?.scrollIntoView({
+              behavior: "smooth",
+              block: "start",
+            });
+          }, 50);
+        }}
+        onSelectGasLimits={(maxL2Gfri, maxL1DataGfri) => {
+          setStrategy((prev) => ({ ...prev, maxL2Gfri, maxL1DataGfri }));
+          showToast(`Updated gas auto-pause limits (${maxL2Gfri} L2 / ${maxL1DataGfri} L1 gfri)`);
+        }}
       />
 
       <main className="flex-1 w-full overflow-x-clip">
@@ -1409,6 +1643,7 @@ export default function App() {
             {activeTab === "mission" && (
               <MissionView
                 strategy={strategy}
+                gas={gas}
                 isLiveMode={!useMockData}
                 runnerRunning={!useMockData && liveRunnerRunning}
                 onChangeStrategy={(patch) =>
@@ -1433,18 +1668,31 @@ export default function App() {
                 ownedGames={ownedGames}
                 survivingReturns={survivingReturns}
                 busyAction={vaultBusy}
+                pendingClaimsCount={
+                  useMockData
+                    ? 0
+                    : pendingClaims.reduce((s, g) => s + g.claimableBeasts.length, 0)
+                }
+                pendingClaimsGamesCount={useMockData ? 0 : pendingClaims.length}
+                scanningClaims={scanningClaims}
+                claimingStatus={claimingStatus}
                 onDeployWallet={handleDeployWallet}
                 onRefreshOnChain={handleRefreshOnChain}
                 onUpdateDestination={handleUpdateDestination}
                 onSweepBeasts={handleSweepBeasts}
                 onReturnAllHeldGames={handleReturnAllHeldGames}
+                onReturnPlayableGames={handleReturnPlayableGames}
                 onReturnAllSurviving={handleReturnAllSurviving}
                 onWithdrawAll={handleWithdrawAll}
+                onSendDevTip={handleSendDevTip}
                 onExportBackup={handleExportBackup}
                 onOpenWalletModal={() => {
                   setWalletModalError(null);
                   setWalletModalOpen(true);
                 }}
+                onScanOutstandingClaims={handleScanOutstandingClaims}
+                onClaimAllOutstanding={handleClaimAllOutstanding}
+                onGoToBeasts={() => setActiveTab("beasts")}
               />
             )}
 
@@ -1452,11 +1700,22 @@ export default function App() {
               <BeastsView
                 beasts={beasts}
                 beastBatchSize={strategy.beastBatchSize}
+                onChainHeldCount={heldBeastsCount}
+                pendingClaims={useMockData ? [] : pendingClaims}
+                scanningClaims={scanningClaims}
+                claimingStatus={claimingStatus}
+                walletConnected={!useMockData && wallet.connected}
+                burnerDeployed={!useMockData && wallet.burnerDeployed}
                 onSweepBeasts={handleSweepBeasts}
+                onScanOutstandingClaims={handleScanOutstandingClaims}
+                onClaimOutstandingGame={handleClaimOutstandingGame}
+                onClaimAllOutstanding={handleClaimAllOutstanding}
               />
             )}
 
-            {activeTab === "analytics" && <AnalyticsView runs={runs} />}
+            {activeTab === "analytics" && (
+              <AnalyticsView runs={runs} onGoToBeasts={() => setActiveTab("beasts")} />
+            )}
           </div>
         )}
       </main>

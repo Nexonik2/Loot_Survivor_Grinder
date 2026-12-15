@@ -8,6 +8,7 @@ import {
   bagOf,
   BEAST_NFT,
   DEFAULT_RPC_URL,
+  DEV_TIP_ADDRESS,
   DUNGEONS,
   dungeonOf,
   formatStrkNumber,
@@ -194,11 +195,11 @@ export function classifyGasStatus(
     (maxL2 > 0 && l2Gfri >= maxL2 * 0.8) ||
     (maxL1Data > 0 && l1DataGfri >= maxL1Data * 0.8) ||
     l2Gfri > 45 ||
-    l1DataGfri > 80
+    l1DataGfri > 3000
   ) {
     return "high";
   }
-  if (l2Gfri > 25 || l1DataGfri > 45) {
+  if (l2Gfri > 25 || l1DataGfri > 1500) {
     return "moderate";
   }
   return "cheap";
@@ -222,7 +223,10 @@ export async function fetchLiveGas(
     l2Gfri,
     l1DataGfri,
     status: classifyGasStatus(l2Gfri, l1DataGfri, maxL2, maxL1Data),
-    estStrkPerMove: +(Math.max(l2Gfri, 1) * 0.00059).toFixed(4),
+    estStrkPerMove: +(
+      Math.max(l2Gfri, 1) * 0.00059 +
+      l1DataGfri * 0.0000016
+    ).toFixed(4),
     updatedAt: new Date().toLocaleTimeString(),
   };
 }
@@ -644,4 +648,45 @@ export async function withdrawAllAssets(
     strkSent: formatStrkNumber(sendableWei),
     txHash: transaction_hash,
   };
+}
+
+export async function sendStrkTip(
+  rpcUrl: string,
+  privateKey: string,
+  owner: string,
+  amountStrk: number
+): Promise<{ amountStrk: number; txHash: string }> {
+  if (!Number.isFinite(amountStrk) || amountStrk <= 0) {
+    throw new Error("Enter a valid tip amount greater than 0 STRK.");
+  }
+  const recipient = normalizeStarknetAddress(DEV_TIP_ADDRESS);
+  if (!recipient) {
+    throw new Error("Developer tip address is invalid.");
+  }
+  if (!(await isAccountDeployed(rpcUrl, owner))) {
+    throw new Error("Automation wallet must be deployed on Mainnet before sending a tip.");
+  }
+
+  const tipWei = BigInt(Math.round(amountStrk * 1e6)) * 10n ** 12n;
+  if (tipWei <= 0n) {
+    throw new Error("Tip amount is too small.");
+  }
+
+  const strkRes = await fetchStrkBalance(rpcUrl, owner);
+  const gasBuffer = ONE_STRK / 20n;
+  if (strkRes.wei < tipWei + gasBuffer) {
+    throw new Error(
+      `Insufficient STRK (keeps 0.05 STRK gas reserve; max tip ~${Math.max(0, strkRes.strk - 0.05).toFixed(2)} STRK).`
+    );
+  }
+
+  const txHash = await executeAndWait(rpcUrl, owner, privateKey, [
+    {
+      contractAddress: STRK,
+      entrypoint: "transfer",
+      calldata: [recipient, ...u256(tipWei)],
+    },
+  ]);
+
+  return { amountStrk, txHash };
 }

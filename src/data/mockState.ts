@@ -49,6 +49,36 @@ export const INITIAL_GAS: GasTelemetry = {
   updatedAt: "Just now",
 };
 
+export const GAS_PRESETS: {
+  id: "strict" | "balanced" | "relaxed";
+  label: string;
+  desc: string;
+  maxL2: number;
+  maxL1Data: number;
+}[] = [
+  {
+    id: "strict",
+    label: "Strict",
+    desc: "Cheapest blocks only",
+    maxL2: 40,
+    maxL1Data: 1000,
+  },
+  {
+    id: "balanced",
+    label: "Balanced",
+    desc: "Recommended default",
+    maxL2: 60,
+    maxL1Data: 2500,
+  },
+  {
+    id: "relaxed",
+    label: "Relaxed",
+    desc: "Push through busy blocks",
+    maxL2: 120,
+    maxL1Data: 5000,
+  },
+];
+
 export const RISK_PROFILE_PRESETS: Record<
   RiskProfileId,
   {
@@ -169,7 +199,7 @@ export const INITIAL_STRATEGY: StrategyConfig = {
   rareFightRisk: 0.45,
   weaponCatchUp: 10,
   maxL2Gfri: 60,
-  maxL1DataGfri: 100,
+  maxL1DataGfri: 2500,
   strkFloor: 10,
   autoSweepBeasts: true,
   beastBatchSize: 10,
@@ -200,9 +230,22 @@ export function mergeStrategyConfig(
     };
   }
 
+  const savedL1 = saved?.maxL1DataGfri;
+  const migratedL1 =
+    savedL1 === undefined
+      ? INITIAL_STRATEGY.maxL1DataGfri
+      : savedL1 === 70
+        ? 1000
+        : savedL1 === 200
+          ? 5000
+          : savedL1 <= 200
+            ? 2500
+            : savedL1;
+
   return {
     ...INITIAL_STRATEGY,
     ...(saved ?? {}),
+    maxL1DataGfri: migratedL1,
     policies: mergedPolicies,
   };
 }

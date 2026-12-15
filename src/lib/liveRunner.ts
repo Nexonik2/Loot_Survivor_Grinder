@@ -1,14 +1,13 @@
 import { hash, type Call } from "starknet";
 import type { Beast } from "../engine/beast";
-import { affixes, claimableKill, describeBeast } from "../engine/beasts";
+import { affixes, checkBeastStatus, describeBeast, type BeastStatusInfo } from "../engine/beasts";
 import { SLOTS, encodePacket, type Action } from "../engine/codec";
 import { decode, fromSnapshot, replayLocal, step, toSnapshot } from "../engine/core/engine";
 import { itemOf } from "../engine/items";
 import { plan } from "../engine/policy";
 import { applyStrategyRules } from "../engine/rules";
 import { ensureSettingsLoaded } from "../engine/settings";
-import { pinSpecials } from "../engine/specials";
-import { describe, shape, slewNamed, type Chain, type Game, type Snapshot, type State } from "../engine/state";
+import { describe, shape, slewNamed, type Game, type State } from "../engine/state";
 import type {
   BeastRecord,
   BeastTier,
@@ -23,16 +22,26 @@ import type {
   SurvivingRunToken,
 } from "../types/agent";
 import {
-  DUNGEONS,
   GAME_CORE,
-  SETTLE_CHUNK,
-  SETTLE_MAX_PACKETS,
+  SETTLE_FINALITY_BLOCKS,
   bagOf,
   dungeonOf,
+  formatTimestamp,
   hex,
   shortGameId,
-  type DungeonConfig,
 } from "./contracts";
+import {
+  checkBeastStatusWithRetry,
+  decodeRevertReason,
+  fetchSafeNonce,
+  randomBytesHex,
+  readStartOf,
+  readTranscript,
+  settleAndClaimGame,
+  simulateCalls,
+  waitForReceiptDetails,
+  type IncludedReceipt,
+} from "./settlement";
 import {
   createAccount,
   createProvider,
@@ -43,13 +52,12 @@ import {
   sweepAllBeasts,
 } from "./starknetClient";
 
-const ACTION_COMMITTED = hash.getSelectorFromName("ActionCommitted");
 const LIVE_CHECK_MOVES = 100;
 const AUDIT_INTERVAL = 25;
 const MAX_SEAT_REJECTIONS = 3;
 const GAS_SPIKE_WAIT_MS = 15_000;
 const ROUND_PACE_MS = 1_500;
-const INCLUSION_TIMEOUT_MS = 180_000;
+const CLAIM_CACHE_TTL_MS = 60_000;
 
 export interface QueuedMissionGame {
   rawId: string;
@@ -111,6 +119,7 @@ interface SeatRuntime {
   state: State;
   strkSpent: number;
   namedKills: NamedKillEntry[];
+  claimableKills: number;
   claimedCount: number;
   rejections: number;
   status: SeatState["status"];
@@ -124,136 +133,16 @@ interface SeatRuntime {
   lastTxHash: string;
 }
 
-interface IncludedReceipt {
-  block_number: number | bigint;
-  block_hash: string;
-  actual_fee?: { amount?: string | bigint };
-}
-
-function randomBytesHex(byteCount: number): string {
-  const bytes = new Uint8Array(byteCount);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+interface PendingSettlement {
+  rt: SeatRuntime;
+  endingReason: string;
+  settleAfterBlock: bigint;
+  uniqueKills: NamedKillEntry[];
+  claimableCount: number;
 }
 
 function randomBrowserHash(): string {
   return "0x" + randomBytesHex(31);
-}
-
-function randomNonce64(): bigint {
-  return BigInt("0x" + randomBytesHex(8));
-}
-
-function decodeRevertReason(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err);
-  const hexes = [...text.matchAll(/revert_error":"([^"]+)"/g)].flatMap((m) =>
-    m[1].split(/,\s*/)
-  );
-  const words = hexes
-    .map((h) => {
-      if (!/^0x[0-9a-f]+$/i.test(h)) return h;
-      const body = h.slice(2).padStart(h.length % 2 ? h.length + 1 : h.length, "0");
-      let out = "";
-      for (let i = 0; i < body.length; i += 2) {
-        const code = parseInt(body.slice(i, i + 2), 16);
-        if (code >= 0x20 && code <= 0x7e) out += String.fromCharCode(code);
-      }
-      return out;
-    })
-    .filter((w) => w && w !== "ENTRYPOINT_FAILED");
-  return words.length ? words.join("; ") : text.slice(0, 240);
-}
-
-const startCache = new Map<string, Snapshot>();
-
-async function waitForReceiptDetails(
-  rpcUrl: string,
-  txHash: string
-): Promise<IncludedReceipt> {
-  const provider = createProvider(rpcUrl);
-  const deadline = Date.now() + INCLUSION_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const receipt = await provider.getTransactionReceipt(txHash).catch(() => undefined);
-    if (receipt?.isSuccess() && "block_hash" in receipt.value && receipt.value.block_hash) {
-      return receipt.value as unknown as IncludedReceipt;
-    }
-    if (receipt && (receipt.isReverted() || receipt.isError())) {
-      throw new Error(`Transaction ${txHash} reverted on Starknet.`);
-    }
-    await new Promise((r) => setTimeout(r, 3_000));
-  }
-  throw new Error(`Transaction ${txHash} timed out waiting for block inclusion.`);
-}
-
-async function readTranscript(
-  rpcUrl: string,
-  id: string
-): Promise<{ packets: bigint[]; chain: Chain }> {
-  const provider = createProvider(rpcUrl);
-  const fromRes = await provider.callContract({
-    contractAddress: GAME_CORE,
-    entrypoint: "minted_at_block_number",
-    calldata: [id],
-  });
-  const fromBlock = Number(fromRes[0] ?? 0);
-  const packets: bigint[] = [];
-  const chain: Chain = { blocks: [], hashes: [], rolling: 0n };
-
-  for (let token: string | undefined, first = true; first || token; first = false) {
-    const page = await provider.getEvents({
-      address: GAME_CORE,
-      keys: [[ACTION_COMMITTED], [id]],
-      from_block: { block_number: fromBlock },
-      to_block: "latest",
-      chunk_size: 500,
-      continuation_token: token,
-    });
-    for (const e of page.events) {
-      const count = Number(e.data[0] ?? 0);
-      for (const packet of e.data.slice(1, 1 + count)) {
-        packets.push(BigInt(packet));
-        chain.blocks.push(BigInt(e.block_number ?? 0));
-        chain.hashes.push(e.block_hash ?? "0x0");
-      }
-      if (e.data.length > 0) {
-        chain.rolling = BigInt(e.data[e.data.length - 1]);
-      }
-    }
-    token = page.continuation_token;
-  }
-
-  return { packets, chain };
-}
-
-async function readStartOf(rpcUrl: string, id: string): Promise<Snapshot> {
-  let cached = startCache.get(id);
-  if (!cached) {
-    const provider = createProvider(rpcUrl);
-    const [overrideRes, replayRes] = await Promise.all([
-      provider.callContract({
-        contractAddress: GAME_CORE,
-        entrypoint: "get_start_override",
-        calldata: [id],
-      }),
-      provider.callContract({
-        contractAddress: GAME_CORE,
-        entrypoint: "replay_transcript",
-        calldata: [id, "0", "0", "0", "0"],
-      }),
-    ]);
-    const specials = overrideRes[2] ?? "0x0";
-    const { decodeAdventurer, decodeBag } = await import("../engine/codec");
-    const adventurer = decodeAdventurer(BigInt(replayRes[3]));
-    cached = {
-      adventurer,
-      bag: decodeBag(BigInt(replayRes[4])),
-      over: false,
-      specials,
-    };
-    startCache.set(id, cached);
-  }
-  pinSpecials(id, cached.specials ?? 0n);
-  return cached;
 }
 
 async function auditReplay(rpcUrl: string, game: Game): Promise<string | undefined> {
@@ -294,106 +183,6 @@ async function auditReplay(rpcUrl: string, game: Game): Promise<string | undefin
     if (/out of gas/i.test(msg)) return undefined;
     throw err;
   }
-}
-
-async function simulateCalls(
-  rpcUrl: string,
-  sender: string,
-  txs: Call[][]
-): Promise<{ revert: string | null }[]> {
-  const provider = createProvider(rpcUrl);
-  const nonce = BigInt(await provider.getNonceForAddress(sender));
-  const none = { max_amount: "0x0", max_price_per_unit: "0x0" };
-  const res = await fetch(rpcUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "starknet_simulateTransactions",
-      params: {
-        block_id: "latest",
-        simulation_flags: ["SKIP_VALIDATE", "SKIP_FEE_CHARGE"],
-        transactions: txs.map((calls, i) => ({
-          type: "INVOKE",
-          version: "0x3",
-          sender_address: sender,
-          calldata: [
-            hex(BigInt(calls.length)),
-            ...calls.flatMap((c) => [
-              c.contractAddress,
-              hash.getSelectorFromName(c.entrypoint),
-              hex(BigInt((c.calldata as string[]).length)),
-              ...(c.calldata as string[]),
-            ]),
-          ],
-          signature: [],
-          nonce: hex(nonce + BigInt(i)),
-          resource_bounds: { l1_gas: none, l2_gas: none, l1_data_gas: none },
-          tip: "0x0",
-          paymaster_data: [],
-          account_deployment_data: [],
-          nonce_data_availability_mode: "L1",
-          fee_data_availability_mode: "L1",
-        })),
-      },
-    }),
-  });
-  const body = (await res.json()) as {
-    error?: unknown;
-    result?: { transaction_trace?: { execute_invocation?: { revert_reason?: string } } }[];
-  };
-  if (!body.result) {
-    throw new Error(`simulation failed: ${JSON.stringify(body.error).slice(0, 200)}`);
-  }
-  return body.result.map((r) => ({
-    revert:
-      r.transaction_trace?.execute_invocation?.revert_reason
-        ?.replace(/\s+/g, " ")
-        .slice(-200) ?? null,
-  }));
-}
-
-export function buildSettleCalls(
-  dungeon: DungeonConfig,
-  id: string,
-  packets: bigint[],
-  blocks: bigint[],
-  claims: number[],
-  done: number,
-  nonce: bigint,
-  single = SETTLE_MAX_PACKETS,
-  chunk = SETTLE_CHUNK
-): Call[][] {
-  const claimCalls: Call[] = claims.map((xp) => ({
-    contractAddress: dungeon.address,
-    entrypoint: dungeon.claim,
-    calldata: [id, hex(BigInt(xp))],
-  }));
-  const span = (from: number, to: number) =>
-    [packets, blocks].flatMap((list) => [
-      hex(BigInt(to - from)),
-      ...list.slice(from, to).map(hex),
-    ]);
-  const gameCall = (entrypoint: string, calldata: string[]): Call => ({
-    contractAddress: GAME_CORE,
-    entrypoint,
-    calldata: [id, ...calldata],
-  });
-  if (done >= packets.length) return claimCalls.length ? [claimCalls] : [];
-  if (done === 0 && packets.length <= single) {
-    return [[gameCall("verify_game", span(0, packets.length)), ...claimCalls]];
-  }
-  const chunks: string[][] = [];
-  for (let from = done; from < packets.length; from += chunk) {
-    chunks.push([hex(nonce), ...span(from, Math.min(from + chunk, packets.length))]);
-  }
-  const txs: Call[][] = [
-    ...chunks.map((c) => [gameCall("verify_actions", c)]),
-    ...chunks.map((c) => [gameCall("apply_actions", c)]),
-  ];
-  txs[txs.length - 1].push(...claimCalls);
-  return txs;
 }
 
 function summarizeAction(actions: Action[]): string {
@@ -462,6 +251,7 @@ function toSeatState(rt: SeatRuntime): SeatState {
     moves: game.packets.length,
     strkSpent: +rt.strkSpent.toFixed(4),
     namedKills: rt.namedKills.length,
+    claimableKills: rt.claimableKills,
     claimedCount: rt.claimedCount,
     stats: {
       str: state.stats.strength,
@@ -485,6 +275,8 @@ function toSeatState(rt: SeatRuntime): SeatState {
             attackType: enc.attackType,
             isNamed: Boolean(state.beast.specialPrefix),
             isCollectable: state.beast.isCollectable,
+            captureStatus: state.beast.captureStatus,
+            isOwnEvolution: state.beast.isOwnEvolution,
           }
         : null,
     lastAction: rt.lastAction,
@@ -505,8 +297,9 @@ export class LiveRunner {
   private seats: SeatRuntime[] = [];
   private finishedList: SeatRuntime[] = [];
   private pendingReturns: SeatRuntime[] = [];
+  private pendingSettlements: PendingSettlement[] = [];
   private queue: QueuedMissionGame[] = [];
-  private claimCache = new Map<string, boolean>();
+  private claimCache = new Map<string, { info: BeastStatusInfo; fetchedAt: number }>();
   private rpcErrorStreak = 0;
 
   constructor(emit: (event: RunnerWorkerEvent) => void) {
@@ -544,6 +337,7 @@ export class LiveRunner {
     this.seats = [];
     this.finishedList = [];
     this.pendingReturns = [];
+    this.pendingSettlements = [];
     this.running = true;
     this.paused = false;
     this.stopRequested = false;
@@ -649,11 +443,12 @@ export class LiveRunner {
       bagId,
       mission,
       targetLevel,
-      startedAt: new Date().toLocaleTimeString(),
+      startedAt: formatTimestamp(),
       game,
       state,
       strkSpent: 0,
       namedKills,
+      claimableKills: 0,
       claimedCount: 0,
       rejections: 0,
       status: state.beast ? "combat" : "active",
@@ -676,18 +471,30 @@ export class LiveRunner {
     if (!b?.specialPrefix || !this.params) return;
     const a = affixes(rt.dungeon, b);
     const ck = `${rt.dungeon}:${a.species}:${a.prefix}:${a.suffix}`;
-    if (!this.claimCache.has(ck)) {
-      const block = rt.game.chain?.blocks.at(-1) ?? 0n;
-      const open = await claimableKill(
-        this.params.rpcUrl,
-        rt.dungeon,
-        this.params.automationAddress,
-        a,
-        block
-      ).catch(() => true);
-      this.claimCache.set(ck, open);
+    const cached = this.claimCache.get(ck);
+    if (!cached || Date.now() - cached.fetchedAt > CLAIM_CACHE_TTL_MS) {
+      try {
+        const info = await checkBeastStatus(
+          this.params.rpcUrl,
+          rt.dungeon,
+          this.params.automationAddress,
+          a,
+          null,
+          this.params.destinationAddress
+        );
+        this.claimCache.set(ck, { info, fetchedAt: Date.now() });
+      } catch {
+        // Transient RPC failure: don't poison cache, treat optimistically for this tick
+        b.captureStatus = "capturable";
+        b.isOwnEvolution = false;
+        b.isCollectable = true;
+        return;
+      }
     }
-    b.isCollectable = this.claimCache.get(ck)!;
+    const entry = this.claimCache.get(ck)!.info;
+    b.captureStatus = entry.status;
+    b.isOwnEvolution = entry.isOwnEvolution;
+    b.isCollectable = entry.claimable;
   }
 
   private pushSeatLog(rt: SeatRuntime, log: SeatActionLog): void {
@@ -697,7 +504,7 @@ export class LiveRunner {
   private async handleTargetReached(rt: SeatRuntime): Promise<void> {
     const params = this.params!;
     const strategy = this.strategy!;
-    const reachedAt = new Date().toLocaleTimeString();
+    const reachedAt = formatTimestamp();
     rt.status = "target_reached";
     rt.lastAction = `Target Lv. ${rt.targetLevel} Reached`;
     rt.decisionReason = `Reached Lv. ${rt.state.level} safely with ${rt.state.health}/${rt.state.maxHealth} HP`;
@@ -706,7 +513,7 @@ export class LiveRunner {
       action: "Target Reached",
       detail: rt.decisionReason,
       outcome: "good",
-      timestamp: reachedAt,
+      timestamp: new Date().toLocaleTimeString(),
     });
 
     if (!this.finishedList.some((f) => f.rawId === rt.rawId)) {
@@ -838,11 +645,8 @@ export class LiveRunner {
     }
   }
 
-  private async settleDeadSeat(rt: SeatRuntime, endingReason: string): Promise<void> {
+  private async queueDeadSeatSettlement(rt: SeatRuntime, endingReason: string): Promise<void> {
     const params = this.params!;
-    const strategy = this.strategy!;
-    const provider = createProvider(params.rpcUrl);
-    const account = createAccount(params.rpcUrl, params.automationAddress, params.privateKey);
 
     rt.status = "settling";
     rt.lastAction = "Checking Claims";
@@ -858,165 +662,281 @@ export class LiveRunner {
       return true;
     });
 
-    const claimableEntries: { xp: number; beast: Beast }[] = [];
-    for (const k of uniqueKills) {
-      const a = affixes(rt.dungeon, k.beast);
-      const ok = await claimableKill(
-        params.rpcUrl,
-        rt.dungeon,
-        params.automationAddress,
-        a,
-        k.killBlock
-      ).catch(() => false);
-      if (ok) claimableEntries.push({ xp: k.encounterXp, beast: k.beast });
+    if (uniqueKills.length === 0 || !rt.game.chain) {
+      const runRecord: RunRecord = {
+        id: rt.shortId,
+        rawId: rt.rawId,
+        startedAt: rt.startedAt,
+        dungeon: rt.dungeon,
+        bagId: rt.bagId,
+        mission: rt.mission,
+        targetLevel: rt.mission === "level_grind" ? rt.targetLevel : undefined,
+        outcome: "died",
+        level: rt.state.level,
+        moves: rt.game.packets.length,
+        gameplayStrk: +rt.strkSpent.toFixed(4),
+        settlementStrk: 0,
+        totalStrk: +rt.strkSpent.toFixed(4),
+        namedSlain: rt.namedKills.length,
+        claimed: 0,
+        beasts: [],
+        ending: endingReason,
+        txHash: rt.lastTxHash || "0x0",
+      };
+      this.emit({ type: "runComplete", run: runRecord, finishedRawId: rt.rawId });
+      this.emit({ type: "balanceRefresh" });
+      return;
     }
 
-    let settlementStrk = 0;
-    let lastSettleTx = rt.lastTxHash;
-    const capturedBeasts: BeastRecord[] = [];
-    const runBeasts: RunRecord["beasts"] = [];
+    let claimableCount = 0;
+    try {
+      for (const k of uniqueKills) {
+        const a = affixes(rt.dungeon, k.beast);
+        const info = await checkBeastStatusWithRetry(
+          params.rpcUrl,
+          rt.dungeon,
+          params.automationAddress,
+          a,
+          k.killBlock,
+          params.destinationAddress
+        );
+        if (info.claimable) claimableCount += 1;
+      }
+    } catch {
+      // If RPC check fails transiently, queue for settlement anyway so nothing is missed
+      claimableCount = uniqueKills.length;
+    }
 
-    if (claimableEntries.length > 0 && rt.game.chain) {
-      this.emit({
-        type: "status",
-        text: `Settling #${rt.shortId} (${claimableEntries.length} claimable beast${claimableEntries.length > 1 ? "s" : ""})...`,
-      });
+    if (claimableCount === 0) {
+      const runRecord: RunRecord = {
+        id: rt.shortId,
+        rawId: rt.rawId,
+        startedAt: rt.startedAt,
+        dungeon: rt.dungeon,
+        bagId: rt.bagId,
+        mission: rt.mission,
+        targetLevel: rt.mission === "level_grind" ? rt.targetLevel : undefined,
+        outcome: "died",
+        level: rt.state.level,
+        moves: rt.game.packets.length,
+        gameplayStrk: +rt.strkSpent.toFixed(4),
+        settlementStrk: 0,
+        totalStrk: +rt.strkSpent.toFixed(4),
+        namedSlain: rt.namedKills.length,
+        claimed: 0,
+        beasts: [],
+        ending: endingReason,
+        txHash: rt.lastTxHash || "0x0",
+      };
+      this.emit({ type: "runComplete", run: runRecord, finishedRawId: rt.rawId });
+      this.emit({ type: "balanceRefresh" });
+      return;
+    }
+
+    const lastBlock = rt.game.chain.blocks.at(-1) ?? 0n;
+    const settleAfterBlock = lastBlock + BigInt(SETTLE_FINALITY_BLOCKS);
+
+    rt.status = "settling";
+    rt.lastAction = `Waiting Finality (0/${SETTLE_FINALITY_BLOCKS} blk)`;
+    rt.decisionReason = `Waiting ${SETTLE_FINALITY_BLOCKS} blocks for Starknet finality before verifying & claiming ${claimableCount} beast${claimableCount > 1 ? "s" : ""}`;
+
+    if (!this.finishedList.some((f) => f.rawId === rt.rawId)) {
+      this.finishedList.push(rt);
+    }
+    this.pendingSettlements.push({
+      rt,
+      endingReason,
+      settleAfterBlock,
+      uniqueKills,
+      claimableCount,
+    });
+    this.emitSeats();
+    this.emit({
+      type: "status",
+      text: `Queued #${rt.shortId} for beast settlement (${claimableCount} claimable after ${SETTLE_FINALITY_BLOCKS}-block finality)...`,
+    });
+  }
+
+  private async processPendingSettlements(waitForAll = false): Promise<void> {
+    const params = this.params;
+    const strategy = this.strategy;
+    if (!params || !strategy || this.pendingSettlements.length === 0) return;
+
+    const provider = createProvider(params.rpcUrl);
+
+    while (this.pendingSettlements.length > 0) {
+      let currentBlock = 0n;
       try {
-        const [verifiedRes, checkpointRes] = await Promise.all([
-          provider.callContract({
-            contractAddress: GAME_CORE,
-            entrypoint: "is_verified",
-            calldata: [rt.rawId],
-          }),
-          provider.callContract({
-            contractAddress: GAME_CORE,
-            entrypoint: "get_replay_checkpoint",
-            calldata: [rt.rawId],
-          }),
-        ]);
-        const done =
-          BigInt(verifiedRes[0] ?? 0) === 1n
-            ? rt.game.packets.length
-            : Number(checkpointRes[3] ?? 0);
-        const txs = buildSettleCalls(
-          DUNGEONS[rt.dungeon],
-          rt.rawId,
-          rt.game.packets,
-          rt.game.chain.blocks,
-          claimableEntries.map((c) => c.xp),
-          done,
-          randomNonce64()
+        currentBlock = BigInt(await provider.getBlockNumber());
+      } catch {
+        if (!waitForAll || this.stopRequested) break;
+        await this.sleepInterruptible(4_000);
+        continue;
+      }
+
+      const ready: PendingSettlement[] = [];
+      const waiting: PendingSettlement[] = [];
+
+      for (const p of this.pendingSettlements) {
+        if (currentBlock >= p.settleAfterBlock) {
+          ready.push(p);
+        } else {
+          const rem = Number(p.settleAfterBlock - currentBlock);
+          const elapsed = Math.max(0, SETTLE_FINALITY_BLOCKS - rem);
+          p.rt.lastAction = `Finalizing (${elapsed}/${SETTLE_FINALITY_BLOCKS} blk)`;
+          waiting.push(p);
+        }
+      }
+
+      if (ready.length > 0) {
+        const readyIds = new Set(ready.map((r) => r.rt.rawId));
+        this.pendingSettlements = this.pendingSettlements.filter(
+          (p) => !readyIds.has(p.rt.rawId)
         );
 
-        for (const calls of txs) {
-          const nonce = await provider.getNonceForAddress(params.automationAddress);
-          const { transaction_hash } = await account.execute(calls, { tip: 0n, nonce });
-          const receipt = await waitForReceiptDetails(params.rpcUrl, transaction_hash);
-          lastSettleTx = transaction_hash;
-          settlementStrk += Number(BigInt(receipt.actual_fee?.amount ?? 0n)) / 1e18;
-        }
+        for (const item of ready) {
+          const { rt, endingReason, uniqueKills, claimableCount } = item;
+          rt.status = "settling";
+          rt.lastAction = "Verifying & Claiming...";
+          this.emitSeats();
 
-        rt.claimedCount = claimableEntries.length;
-        const now = new Date().toLocaleTimeString();
-        for (const c of claimableEntries) {
-          const d = describeBeast(rt.dungeon, c.beast);
-          const rec: BeastRecord = {
-            id: `${rt.shortId}-${c.xp}-${d.species}`,
-            species: d.kind,
-            prefix: d.prefix,
-            suffix: d.suffix,
-            tier: d.tier,
-            level: c.beast.level,
-            attackType: d.attackType,
-            collection: rt.dungeon,
-            status: "held",
-            gameId: rt.shortId,
-            bagId: rt.bagId,
-            caughtAt: now,
-          };
-          capturedBeasts.push(rec);
-          runBeasts.push({
-            tier: d.tier,
-            prefix: d.prefix,
-            suffix: d.suffix,
-            species: d.kind,
-            level: c.beast.level,
-            attackType: d.attackType,
-          });
+          try {
+            const res = await settleAndClaimGame({
+              rpcUrl: params.rpcUrl,
+              privateKey: params.privateKey,
+              owner: params.automationAddress,
+              destinationAddress: params.destinationAddress,
+              rawId: rt.rawId,
+              shortId: rt.shortId,
+              dungeon: rt.dungeon,
+              bagId: rt.bagId,
+              packets: rt.game.packets,
+              blocks: rt.game.chain?.blocks ?? [],
+              uniqueKills,
+              waitForFinality: false,
+              onProgress: (text) => {
+                rt.lastAction = text;
+                this.emit({ type: "status", text });
+                this.emitSeats();
+              },
+            });
+
+            this.finishedList = this.finishedList.filter((f) => f.rawId !== rt.rawId);
+            rt.claimedCount = res.claimedBeasts.length;
+            if (res.lastTxHash) rt.lastTxHash = res.lastTxHash;
+
+            if (res.claimedBeasts.length > 0) {
+              this.emit({ type: "beastCaptured", beasts: res.claimedBeasts });
+              for (const k of uniqueKills) {
+                const a = affixes(rt.dungeon, k.beast);
+                this.claimCache.delete(`${rt.dungeon}:${a.species}:${a.prefix}:${a.suffix}`);
+              }
+            }
+
+            const runRecord: RunRecord = {
+              id: rt.shortId,
+              rawId: rt.rawId,
+              startedAt: rt.startedAt,
+              dungeon: rt.dungeon,
+              bagId: rt.bagId,
+              mission: rt.mission,
+              targetLevel: rt.mission === "level_grind" ? rt.targetLevel : undefined,
+              outcome: "died",
+              level: rt.state.level,
+              moves: rt.game.packets.length,
+              gameplayStrk: +rt.strkSpent.toFixed(4),
+              settlementStrk: +res.settlementStrk.toFixed(4),
+              totalStrk: +(rt.strkSpent + res.settlementStrk).toFixed(4),
+              namedSlain: rt.namedKills.length,
+              claimed: res.claimedBeasts.length,
+              unclaimedCount: res.skippedCount > 0 ? res.skippedCount : undefined,
+              beasts: res.runBeasts,
+              ending: endingReason,
+              txHash: rt.lastTxHash || "0x0",
+            };
+            this.emit({ type: "runComplete", run: runRecord, finishedRawId: rt.rawId });
+
+            if (
+              strategy.autoSweepBeasts &&
+              res.claimedBeasts.length > 0 &&
+              params.destinationValid &&
+              params.destinationAddress &&
+              strategy.beastBatchSize > 0
+            ) {
+              const heldIds = await fetchHeldBeastTokenIds(
+                params.rpcUrl,
+                params.automationAddress
+              ).catch(() => [] as bigint[]);
+              if (heldIds.length >= strategy.beastBatchSize) {
+                this.emit({
+                  type: "status",
+                  text: `Batch threshold (${heldIds.length}/${strategy.beastBatchSize}) reached; sweeping beasts to your account...`,
+                });
+                try {
+                  const swept = await sweepAllBeasts(
+                    params.rpcUrl,
+                    params.privateKey,
+                    params.automationAddress,
+                    params.destinationAddress
+                  );
+                  this.emit({ type: "beastsSwept", count: swept.count, txHash: swept.txHash });
+                } catch (err) {
+                  this.emit({
+                    type: "status",
+                    text: `Auto-sweep deferred: ${decodeRevertReason(err)}`,
+                  });
+                }
+              }
+            }
+
+            this.emit({ type: "balanceRefresh" });
+          } catch (err) {
+            this.finishedList = this.finishedList.filter((f) => f.rawId !== rt.rawId);
+            const errMsg = decodeRevertReason(err);
+            const runRecord: RunRecord = {
+              id: rt.shortId,
+              rawId: rt.rawId,
+              startedAt: rt.startedAt,
+              dungeon: rt.dungeon,
+              bagId: rt.bagId,
+              mission: rt.mission,
+              targetLevel: rt.mission === "level_grind" ? rt.targetLevel : undefined,
+              outcome: "died",
+              level: rt.state.level,
+              moves: rt.game.packets.length,
+              gameplayStrk: +rt.strkSpent.toFixed(4),
+              settlementStrk: 0,
+              totalStrk: +rt.strkSpent.toFixed(4),
+              namedSlain: rt.namedKills.length,
+              claimed: 0,
+              unclaimedCount: claimableCount,
+              settlementError: errMsg,
+              beasts: [],
+              ending: endingReason,
+              txHash: rt.lastTxHash || "0x0",
+            };
+            this.emit({ type: "runComplete", run: runRecord, finishedRawId: rt.rawId });
+            this.emit({
+              type: "status",
+              text: `Settlement failed on #${rt.shortId}: ${errMsg}. Open Beasts tab to retry claim.`,
+            });
+          }
+
+          this.emitSeats();
         }
-        if (capturedBeasts.length > 0) {
-          this.emit({ type: "beastCaptured", beasts: capturedBeasts });
-        }
-        // Invalidate claim cache for claimed species/affixes
-        for (const c of claimableEntries) {
-          const a = affixes(rt.dungeon, c.beast);
-          this.claimCache.delete(`${rt.dungeon}:${a.species}:${a.prefix}:${a.suffix}`);
-        }
-      } catch (err) {
-        this.emit({
-          type: "status",
-          text: `Settlement error on #${rt.shortId}: ${decodeRevertReason(err)}`,
-        });
       }
-    }
 
-    const runRecord: RunRecord = {
-      id: rt.shortId,
-      rawId: rt.rawId,
-      startedAt: rt.startedAt,
-      dungeon: rt.dungeon,
-      bagId: rt.bagId,
-      mission: rt.mission,
-      targetLevel: rt.mission === "level_grind" ? rt.targetLevel : undefined,
-      outcome: "died",
-      level: rt.state.level,
-      moves: rt.game.packets.length,
-      gameplayStrk: +rt.strkSpent.toFixed(4),
-      settlementStrk: +settlementStrk.toFixed(4),
-      totalStrk: +(rt.strkSpent + settlementStrk).toFixed(4),
-      namedSlain: rt.namedKills.length,
-      claimed: rt.claimedCount,
-      beasts: runBeasts,
-      ending: endingReason,
-      txHash: lastSettleTx || "0x0",
-    };
-
-    this.emit({ type: "runComplete", run: runRecord, finishedRawId: rt.rawId });
-
-    if (
-      strategy.autoSweepBeasts &&
-      rt.claimedCount > 0 &&
-      params.destinationValid &&
-      params.destinationAddress &&
-      strategy.beastBatchSize > 0
-    ) {
-      const heldIds = await fetchHeldBeastTokenIds(
-        params.rpcUrl,
-        params.automationAddress
-      ).catch(() => [] as bigint[]);
-      if (heldIds.length >= strategy.beastBatchSize) {
-        this.emit({
-          type: "status",
-          text: `Batch threshold (${heldIds.length}/${strategy.beastBatchSize}) reached; sweeping beasts to your account...`,
-        });
-        try {
-          const swept = await sweepAllBeasts(
-            params.rpcUrl,
-            params.privateKey,
-            params.automationAddress,
-            params.destinationAddress
-          );
-          this.emit({ type: "beastsSwept", count: swept.count, txHash: swept.txHash });
-        } catch (err) {
-          this.emit({
-            type: "status",
-            text: `Auto-sweep deferred: ${decodeRevertReason(err)}`,
-          });
-        }
+      if (!waitForAll || this.pendingSettlements.length === 0 || this.stopRequested) {
+        break;
       }
-    }
 
-    this.emit({ type: "balanceRefresh" });
+      this.emitSeats();
+      this.emit({
+        type: "status",
+        text: `Waiting for Starknet finality on ${waiting.length} ended run${waiting.length > 1 ? "s" : ""} before claiming beasts...`,
+      });
+      await this.sleepInterruptible(4_000);
+    }
   }
 
   private async runLoop(): Promise<void> {
@@ -1042,6 +962,9 @@ export class LiveRunner {
           await this.sleepInterruptible(500);
           continue;
         }
+
+        // 1b. Settle any ended runs whose 11-block Starknet finality has passed
+        await this.processPendingSettlements(false);
 
         // 2. Fill empty seats up to parallelSeats (strictly owned queue + STRK floor check)
         const targetSeats = Math.max(1, Math.min(8, strategy.parallelSeats));
@@ -1075,7 +998,7 @@ export class LiveRunner {
                 usedSeatIndexes.delete(idx);
 
                 if (rt.state.over) {
-                  await this.settleDeadSeat(
+                  await this.queueDeadSeatSettlement(
                     rt,
                     `Already ended on-chain at Lv. ${rt.state.level}`
                   );
@@ -1106,6 +1029,9 @@ export class LiveRunner {
 
         if (this.seats.length === 0) {
           if (this.queue.length === 0) {
+            if (this.pendingSettlements.length > 0 && !this.stopRequested) {
+              await this.processPendingSettlements(true);
+            }
             stopReason = "All selected owned games finished";
           }
           break;
@@ -1178,7 +1104,7 @@ export class LiveRunner {
             });
             if (rt.rejections >= MAX_SEAT_REJECTIONS) {
               this.seats.splice(this.seats.indexOf(rt), 1);
-              await this.settleDeadSeat(rt, `Halted locally: ${msg}`);
+              await this.queueDeadSeatSettlement(rt, `Halted locally: ${msg}`);
             }
           }
         }
@@ -1207,7 +1133,7 @@ export class LiveRunner {
         let lastTxHash = "";
 
         try {
-          const nonce = await provider.getNonceForAddress(params.automationAddress);
+          const nonce = await fetchSafeNonce(provider, params.automationAddress);
           const { transaction_hash } = await account.execute(
             batchMoves.map((m) => m.call),
             { tip: 0n, nonce }
@@ -1244,7 +1170,7 @@ export class LiveRunner {
               batchMoves = surviving;
               if (batchMoves.length > 0) {
                 try {
-                  const nonce2 = await provider.getNonceForAddress(params.automationAddress);
+                  const nonce2 = await fetchSafeNonce(provider, params.automationAddress);
                   const { transaction_hash } = await account.execute(
                     batchMoves.map((m) => m.call),
                     { tip: 0n, nonce: nonce2 }
@@ -1283,7 +1209,7 @@ export class LiveRunner {
           for (const m of batchMoves) {
             if (m.rt.rejections >= MAX_SEAT_REJECTIONS && this.seats.includes(m.rt)) {
               this.seats.splice(this.seats.indexOf(m.rt), 1);
-              await this.settleDeadSeat(
+              await this.queueDeadSeatSettlement(
                 m.rt,
                 `Stopped after ${MAX_SEAT_REJECTIONS} rejected moves`
               );
@@ -1330,6 +1256,9 @@ export class LiveRunner {
 
           const lastMoveType = actions[actions.length - 1]?.type ?? "";
           if (before.beast && slewNamed(before, after, lastMoveType)) {
+            if (before.beast.isCollectable) {
+              rt.claimableKills += 1;
+            }
             rt.namedKills.push({
               encounterXp: before.xp,
               killBlock: blockNum,
@@ -1392,7 +1321,7 @@ export class LiveRunner {
             const killer = rt.state.beast
               ? ` against ${rt.state.beast.name} Lv.${rt.state.beast.level}`
               : "";
-            await this.settleDeadSeat(
+            await this.queueDeadSeatSettlement(
               rt,
               `Died at Lv. ${rt.state.level} after ${rt.lastAction}${killer}`
             );
@@ -1421,6 +1350,41 @@ export class LiveRunner {
     } catch (err) {
       stopReason = `Runner error: ${decodeRevertReason(err)}`;
     } finally {
+      if (this.pendingSettlements.length > 0 && !this.stopRequested) {
+        await this.processPendingSettlements(true);
+      }
+      if (this.pendingSettlements.length > 0) {
+        for (const p of this.pendingSettlements) {
+          this.finishedList = this.finishedList.filter((f) => f.rawId !== p.rt.rawId);
+          this.emit({
+            type: "runComplete",
+            run: {
+              id: p.rt.shortId,
+              rawId: p.rt.rawId,
+              startedAt: p.rt.startedAt,
+              dungeon: p.rt.dungeon,
+              bagId: p.rt.bagId,
+              mission: p.rt.mission,
+              targetLevel: p.rt.mission === "level_grind" ? p.rt.targetLevel : undefined,
+              outcome: "died",
+              level: p.rt.state.level,
+              moves: p.rt.game.packets.length,
+              gameplayStrk: +p.rt.strkSpent.toFixed(4),
+              settlementStrk: 0,
+              totalStrk: +p.rt.strkSpent.toFixed(4),
+              namedSlain: p.rt.namedKills.length,
+              claimed: 0,
+              unclaimedCount: p.claimableCount,
+              settlementError: "Stopped before finality; claim from Beasts tab.",
+              beasts: [],
+              ending: p.endingReason,
+              txHash: p.rt.lastTxHash || "0x0",
+            },
+            finishedRawId: p.rt.rawId,
+          });
+        }
+        this.pendingSettlements = [];
+      }
       if (
         this.pendingReturns.length > 0 &&
         this.strategy?.autoReturnSurviving &&

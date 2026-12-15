@@ -14,6 +14,8 @@ export type Beast = {
   specialPrefix: string | null;
   specialSuffix: string | null;
   isCollectable: boolean;
+  captureStatus?: "capturable" | "evolving" | "uncapturable";
+  isOwnEvolution?: boolean;
 };
 
 export const PREFIXES =

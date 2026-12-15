@@ -105,11 +105,25 @@ export function SeatDetailModal({ seat, onClose, onReturnSeat }: SeatDetailModal
           <div className="card-surface p-4 flex flex-col justify-between space-y-3">
             <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-wider text-[#7a8478]">
               <span>CURRENT ENCOUNTER</span>
-              {seat.encounter?.isCollectable && (
-                <span className="rounded-[2px] border border-[#80ff00]/45 bg-[#80ff00]/12 px-1.5 py-0.5 font-bold text-[#80ff00]">
-                  CLAIMABLE
-                </span>
-              )}
+              {seat.encounter?.isNamed &&
+                (seat.encounter.captureStatus === "evolving" ? (
+                  <span className="rounded-[2px] border border-purple-400/50 bg-purple-400/12 px-1.5 py-0.5 font-bold text-purple-300">
+                    EVOLVING · YOINKABLE
+                  </span>
+                ) : seat.encounter.captureStatus === "capturable" ||
+                  (!seat.encounter.captureStatus && seat.encounter.isCollectable) ? (
+                  <span className="rounded-[2px] border border-[#80ff00]/45 bg-[#80ff00]/12 px-1.5 py-0.5 font-bold text-[#80ff00]">
+                    CAPTURABLE
+                  </span>
+                ) : seat.encounter.isOwnEvolution ? (
+                  <span className="rounded-[2px] border border-amber-400/45 bg-amber-400/10 px-1.5 py-0.5 font-bold text-amber-300">
+                    YOUR EVOLVING
+                  </span>
+                ) : (
+                  <span className="rounded-[2px] border border-[#243622] bg-black px-1.5 py-0.5 text-[#737e71]">
+                    UNCAPTURABLE
+                  </span>
+                ))}
             </div>
 
             {seat.encounter ? (

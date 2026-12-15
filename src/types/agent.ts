@@ -28,6 +28,8 @@ export type DungeonModePolicies = Record<
 
 export type BeastTier = 1 | 2 | 3 | 4 | 5;
 
+export type BeastCaptureStatus = "capturable" | "evolving" | "uncapturable";
+
 export interface GearItem {
   slot: "weapon" | "chest" | "head" | "waist" | "foot" | "hand" | "neck" | "ring";
   name: string;
@@ -46,6 +48,8 @@ export interface Encounter {
   attackType: "Blade" | "Bludgeon" | "Magic";
   isNamed: boolean;
   isCollectable: boolean;
+  captureStatus?: BeastCaptureStatus;
+  isOwnEvolution?: boolean;
 }
 
 export interface AdventurerStats {
@@ -83,6 +87,7 @@ export interface SeatState {
   moves: number;
   strkSpent: number;
   namedKills: number;
+  claimableKills?: number;
   claimedCount: number;
   stats: AdventurerStats;
   gear: (GearItem | null)[];
@@ -132,6 +137,7 @@ export interface BeastRecord {
   attackType: "Blade" | "Bludgeon" | "Magic";
   collection: DungeonMode;
   status: "held" | "swept" | "unclaimed";
+  captureKind?: "minted" | "yoinked";
   gameId: number;
   bagId?: number;
   caughtAt: string;
@@ -153,6 +159,8 @@ export interface RunRecord {
   totalStrk: number;
   namedSlain: number;
   claimed: number;
+  unclaimedCount?: number;
+  settlementError?: string;
   beasts: {
     tier: BeastTier;
     prefix: string;
@@ -160,9 +168,39 @@ export interface RunRecord {
     species: string;
     level: number;
     attackType: "Blade" | "Bludgeon" | "Magic";
+    captureKind?: "minted" | "yoinked";
   }[];
   ending: string;
   txHash: string;
+}
+
+export interface PendingClaimBeast {
+  encounterXp: number;
+  killBlock: string;
+  species: string;
+  prefix: string;
+  suffix: string;
+  tier: BeastTier;
+  level: number;
+  attackType: "Blade" | "Bludgeon" | "Magic";
+  status: "capturable" | "evolving";
+  beast: unknown;
+}
+
+export interface PendingClaimGame {
+  rawId: string;
+  gameId: number;
+  dungeon: DungeonMode;
+  bagId?: number;
+  level: number;
+  moves: number;
+  isVerified: boolean;
+  donePackets: number;
+  lastActionBlock: string;
+  blocksUntilReady: number;
+  packets: string[];
+  blocks: string[];
+  claimableBeasts: PendingClaimBeast[];
 }
 
 export interface StrategyConfig {

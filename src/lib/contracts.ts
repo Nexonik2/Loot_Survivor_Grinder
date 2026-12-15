@@ -15,11 +15,15 @@ export const LS_SESSION_ACCOUNT_CLASS =
   "0x5b73fb61b1d43327bf6bc8eb5ba1f83ae5ff8a798edcb575a04e6d6f365aed7";
 export const LS_SESSION_ACCOUNT_SALT =
   "0x28c0d654fe3920e7ad3c57ec34c195476b373ecd1537a37f5c4fb5234987ed0";
+export const DEV_TIP_ADDRESS =
+  "0x06167FF0D3dbc201201D2644e79A1F6Bc06F8449ddBE652085b42e3025a27243";
 
 export const SYNTHETIC = 5n << 244n;
 export const ONE_STRK = 10n ** 18n;
-export const SETTLE_MAX_PACKETS = 469;
-export const SETTLE_CHUNK = 117;
+export const SETTLE_MAX_PACKETS = 120;
+export const SETTLE_CHUNK = 80;
+export const SETTLE_FINALITY_BLOCKS = 11;
+export const CLAIM_BATCH_SIZE = 15;
 
 export interface DungeonRuleOverrides {
   healthFloor?: number;
@@ -128,4 +132,9 @@ export function gameKey(item: {
 export function formatStrkNumber(wei: bigint): number {
   const whole = wei / 10n ** 14n;
   return Number(whole) / 10_000;
+}
+
+export function formatTimestamp(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }

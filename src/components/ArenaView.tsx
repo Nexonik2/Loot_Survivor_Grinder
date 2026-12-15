@@ -535,7 +535,7 @@ export function ArenaView({
   const isGasPaused = seats.some((s) => s.status === "gas_paused");
   const occupiedSeats = activeCount > 0 ? activeCount : pausedCount;
   const readyCount = seats.filter((s) => s.status === "target_reached").length;
-  const totalLiveKills = seats.reduce((acc, s) => acc + s.namedKills, 0);
+  const totalLiveClaimableKills = seats.reduce((acc, s) => acc + (s.claimableKills ?? 0), 0);
   const activeSeatsSpent = seats.reduce((acc, s) => acc + s.strkSpent, 0);
   const totalSessionSpent = sessionCompletedSpentStrk + activeSeatsSpent;
   const activeRawIds = new Set(seats.map((s) => gameKey(s)));
@@ -648,8 +648,11 @@ export function ArenaView({
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-2 font-mono-num text-sm font-semibold text-[#f4f7f3]">
                 <span className="text-[#80ff00]">
-                  {sessionCapturedBeasts + totalLiveKills} BEASTS
+                  {sessionCapturedBeasts} CLAIMED
                 </span>
+                {totalLiveClaimableKills > 0 && (
+                  <span className="text-amber-300">[{totalLiveClaimableKills} PENDING]</span>
+                )}
                 {readyCount > 0 && (
                   <span className="text-sky-300">[{readyCount} READY]</span>
                 )}
@@ -721,9 +724,13 @@ export function ArenaView({
               className={`sharp-surface-hover flex flex-col justify-between p-4 ${
                 isTargetReached
                   ? "border-sky-400/60 shadow-[inset_0_1px_0_rgba(56,189,248,0.3)]"
-                  : seat.encounter?.isCollectable && seat.encounter.tier <= 2
-                    ? "border-[#80ff00]/60 shadow-[inset_0_1px_0_rgba(128,255,0,0.35)]"
-                    : ""
+                  : seat.encounter?.captureStatus === "evolving"
+                    ? "border-purple-400/60 shadow-[inset_0_1px_0_rgba(192,132,252,0.35)]"
+                    : (seat.encounter?.captureStatus === "capturable" ||
+                        (!seat.encounter?.captureStatus && seat.encounter?.isCollectable)) &&
+                        seat.encounter.tier <= 2
+                      ? "border-[#80ff00]/60 shadow-[inset_0_1px_0_rgba(128,255,0,0.35)]"
+                      : ""
               }`}
             >
               {/* Top Row */}
@@ -853,10 +860,15 @@ export function ArenaView({
                         </span>
                         {!seat.encounter.isNamed ? (
                           <span className="text-[#697367]">COMMON</span>
-                        ) : seat.encounter.isCollectable ? (
-                          <span className="font-bold text-[#80ff00]">CLAIMABLE</span>
+                        ) : seat.encounter.captureStatus === "evolving" ? (
+                          <span className="font-bold text-purple-300">EVOLVING · YOINKABLE</span>
+                        ) : seat.encounter.captureStatus === "capturable" ||
+                          (!seat.encounter.captureStatus && seat.encounter.isCollectable) ? (
+                          <span className="font-bold text-[#80ff00]">CAPTURABLE</span>
+                        ) : seat.encounter.isOwnEvolution ? (
+                          <span className="font-semibold text-amber-300">YOUR EVOLVING</span>
                         ) : (
-                          <span className="text-[#697367]">ALREADY CLAIMED</span>
+                          <span className="text-[#697367]">UNCAPTURABLE</span>
                         )}
                       </div>
                     </div>

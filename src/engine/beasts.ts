@@ -1,6 +1,6 @@
-import { BEAST_NFT, DUNGEONS, u256 } from "../lib/contracts";
+import { BEAST_NFT, DUNGEONS, normalizeStarknetAddress, u256 } from "../lib/contracts";
 import { createProvider } from "../lib/starknetClient";
-import type { BeastTier, DungeonMode } from "../types/agent";
+import type { BeastCaptureStatus, BeastTier, DungeonMode } from "../types/agent";
 import {
   ABSTRACT_BY_COLLECTION,
   ABSTRACT_NAMES,
@@ -83,6 +83,15 @@ export function describeBeast(
   };
 }
 
+export interface BeastStatusInfo {
+  status: BeastCaptureStatus;
+  claimable: boolean;
+  isOwnEvolution?: boolean;
+  staker?: string;
+  stakedAtBlock?: bigint;
+  transformsAt?: number;
+}
+
 export function takeable(
   owner: string,
   killBlock: bigint,
@@ -91,14 +100,17 @@ export function takeable(
   return BigInt(stake.staker) !== BigInt(owner) && killBlock > stake.block;
 }
 
-export async function claimableKill(
+export async function checkBeastStatus(
   rpcUrl: string,
   dungeon: DungeonMode,
   owner: string,
   k: Affixes,
-  killBlock: bigint
-): Promise<boolean> {
-  if (k.prefix <= 0 || k.suffix <= 0) return false;
+  killBlock: bigint | null,
+  mainWalletAddress?: string
+): Promise<BeastStatusInfo> {
+  if (k.prefix <= 0 || k.suffix <= 0) {
+    return { status: "uncapturable", claimable: false };
+  }
   const provider = createProvider(rpcUrl);
   const dAddr = DUNGEONS[dungeon].address;
 
@@ -108,7 +120,8 @@ export async function claimableKill(
       entrypoint: "is_beast_collectable",
       calldata: [String(k.collectionId), String(k.prefix), String(k.suffix)],
     });
-    return BigInt(res[0] ?? 0) === 1n;
+    const open = BigInt(res[0] ?? 0) === 1n;
+    return { status: open ? "capturable" : "uncapturable", claimable: open };
   }
 
   const mintedRes = await provider.callContract({
@@ -116,7 +129,13 @@ export async function claimableKill(
     entrypoint: "is_minted",
     calldata: [String(k.species), String(k.prefix), String(k.suffix)],
   });
-  if (BigInt(mintedRes[0] ?? 0) === 0n) return true;
+  if (BigInt(mintedRes[0] ?? 0) === 0n) {
+    return { status: "capturable", claimable: true };
+  }
+
+  if (dungeon === "beastMode") {
+    return { status: "uncapturable", claimable: false };
+  }
 
   const tokenRes = await provider.callContract({
     contractAddress: BEAST_NFT,
@@ -124,22 +143,79 @@ export async function claimableKill(
     calldata: [String(k.species), String(k.prefix), String(k.suffix)],
   });
   const token = BigInt(tokenRes[0] ?? 0) + (BigInt(tokenRes[1] ?? "0x0") << 128n);
-  if (token === 0n) return true;
+  if (token === 0n) {
+    return { status: "capturable", claimable: true };
+  }
 
   const holderRes = await provider.callContract({
     contractAddress: BEAST_NFT,
     entrypoint: "owner_of",
     calldata: u256(token),
   });
-  if (BigInt(holderRes[0] ?? 0) !== BigInt(dAddr)) return false;
+  if (BigInt(holderRes[0] ?? 0) !== BigInt(dAddr)) {
+    return { status: "uncapturable", claimable: false };
+  }
 
   const stakeRes = await provider.callContract({
     contractAddress: dAddr,
     entrypoint: "beast_stake",
     calldata: u256(token),
   });
-  return takeable(owner, killBlock, {
-    staker: stakeRes[0],
-    block: BigInt(stakeRes[4] ?? 0),
-  });
+  const staker = stakeRes[0] ?? "0x0";
+  const transformsAt = Number(BigInt(stakeRes[2] ?? 0));
+  const stakedAtBlock = BigInt(stakeRes[4] ?? 0);
+
+  const normOwner = normalizeStarknetAddress(owner);
+  const normMain = mainWalletAddress ? normalizeStarknetAddress(mainWalletAddress) : null;
+  const stakerVal = BigInt(staker);
+  if (
+    (normOwner && stakerVal === BigInt(normOwner)) ||
+    (normMain && stakerVal === BigInt(normMain))
+  ) {
+    return {
+      status: "uncapturable",
+      claimable: false,
+      isOwnEvolution: true,
+      staker,
+      stakedAtBlock,
+      transformsAt,
+    };
+  }
+
+  if (killBlock === null || killBlock > stakedAtBlock) {
+    return {
+      status: "evolving",
+      claimable: true,
+      staker,
+      stakedAtBlock,
+      transformsAt,
+    };
+  }
+
+  return {
+    status: "uncapturable",
+    claimable: false,
+    staker,
+    stakedAtBlock,
+    transformsAt,
+  };
+}
+
+export async function claimableKill(
+  rpcUrl: string,
+  dungeon: DungeonMode,
+  owner: string,
+  k: Affixes,
+  killBlock: bigint,
+  mainWalletAddress?: string
+): Promise<boolean> {
+  const info = await checkBeastStatus(
+    rpcUrl,
+    dungeon,
+    owner,
+    k,
+    killBlock,
+    mainWalletAddress
+  );
+  return info.claimable;
 }

@@ -6,9 +6,10 @@ import { BTN_SM_SECONDARY, INPUT_SHARP } from "./ui/styles";
 
 interface AnalyticsViewProps {
   runs: RunRecord[];
+  onGoToBeasts?: () => void;
 }
 
-export function AnalyticsView({ runs }: AnalyticsViewProps) {
+export function AnalyticsView({ runs, onGoToBeasts }: AnalyticsViewProps) {
   const [search, setSearch] = useState("");
   const [dungeonFilter, setDungeonFilter] = useState<"all" | DungeonMode>("all");
   const [outcomeFilter, setOutcomeFilter] = useState<"all" | "died" | "returned">("all");
@@ -75,9 +76,9 @@ export function AnalyticsView({ runs }: AnalyticsViewProps) {
             accent: "text-[#80ff00]",
           },
           {
-            label: "NAMED SLAIN",
-            value: stats.totalSlain.toString(),
-            sub: `${stats.totalClaimed} claimed`,
+            label: "BEASTS CLAIMED",
+            value: stats.totalClaimed.toString(),
+            sub: `${stats.totalSlain} named (Lv.19+) slain`,
             accent: "text-[#80ff00]",
           },
           {
@@ -115,7 +116,7 @@ export function AnalyticsView({ runs }: AnalyticsViewProps) {
       <div className="sharp-surface p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="font-mono-num text-xs font-bold uppercase tracking-[0.16em] text-[#80ff00]">
-            SLAIN NAMED BEASTS BY TIER
+            CLAIMED BEASTS BY TIER
           </h2>
           <span className="font-mono-num text-[11px] text-[#7a8478]">
             LOGGED RUNS SAMPLE
@@ -168,6 +169,7 @@ export function AnalyticsView({ runs }: AnalyticsViewProps) {
                   ["all", "ALL DUNGEONS"],
                   ["lootBag", "LOOT"],
                   ["abstract", "ABSTRACT"],
+                  ["beastMode", "BEAST MODE"],
                 ] as const
               ).map(([val, label]) => (
                 <button
@@ -220,7 +222,12 @@ export function AnalyticsView({ runs }: AnalyticsViewProps) {
                 <th className="px-4 py-3 text-right">Level</th>
                 <th className="px-4 py-3 text-right">Moves</th>
                 <th className="px-4 py-3 text-right">Total STRK</th>
-                <th className="px-4 py-3 text-right">Slain / Claimed</th>
+                <th
+                  className="px-4 py-3 text-right"
+                  title="Beasts minted or yoinked on-chain / total Lv.19+ named beasts slain (including uncapturable)"
+                >
+                  Claimed / Named
+                </th>
                 <th className="px-4 py-3">Outcome</th>
               </tr>
             </thead>
@@ -260,8 +267,15 @@ export function AnalyticsView({ runs }: AnalyticsViewProps) {
                       {run.totalStrk.toFixed(2)}
                     </td>
                     <td className="px-4 py-3 text-right font-mono-num">
-                      <span className="text-[#80ff00] font-semibold">{run.claimed}</span>
-                      <span className="text-[#6d776b]"> / {run.namedSlain}</span>
+                      <div>
+                        <span className="text-[#80ff00] font-semibold">{run.claimed}</span>
+                        <span className="text-[#6d776b]"> / {run.namedSlain}</span>
+                      </div>
+                      {run.unclaimedCount && run.unclaimedCount > 0 ? (
+                        <div className="mt-0.5 inline-block rounded-[2px] border border-amber-400/50 bg-amber-400/12 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                          +{run.unclaimedCount} UNCLAIMED
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-4 py-3">
                       {run.outcome === "returned" ? (
@@ -348,13 +362,57 @@ export function AnalyticsView({ runs }: AnalyticsViewProps) {
                 </p>
               </div>
 
+              {selectedRun.settlementError && (
+                <div className="rounded-[2px] border border-amber-400/50 bg-amber-400/10 p-3 space-y-2">
+                  <div className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                    SETTLEMENT ISSUE
+                  </div>
+                  <p className="text-xs leading-relaxed text-amber-100">
+                    {selectedRun.settlementError}
+                  </p>
+                  {onGoToBeasts && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedRun(null);
+                        onGoToBeasts();
+                      }}
+                      className={BTN_SM_SECONDARY}
+                    >
+                      Scan &amp; Claim in Beasts Tab
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div className="space-y-2">
                 <div className="font-mono-num text-[10px] font-semibold uppercase tracking-wider text-[#7a8478]">
-                  NAMED BEASTS SLAIN ({selectedRun.claimed} CLAIMED / {selectedRun.namedSlain} SLAIN)
+                  CLAIMED BEASTS ({selectedRun.claimed} CLAIMED · {selectedRun.namedSlain} NAMED SLAIN)
                 </div>
                 {selectedRun.beasts.length === 0 ? (
-                  <div className="rounded-[2px] border border-dashed border-[#1d2b1c] bg-black py-5 text-center text-xs text-[#737e71]">
-                    No named beasts slain during this run.
+                  <div className="rounded-[2px] border border-dashed border-[#1d2b1c] bg-black py-5 px-3 text-center space-y-2.5 text-xs text-[#737e71]">
+                    <div>
+                      {selectedRun.outcome === "died" &&
+                      selectedRun.namedSlain > 0 &&
+                      selectedRun.claimed === 0
+                        ? `${selectedRun.namedSlain} Lv.19+ named beast${selectedRun.namedSlain > 1 ? "s were" : " was"} slain, but 0 were claimed (they may have already been minted/uncapturable, or settlement failed before finality).`
+                        : "No claimed beasts from this run."}
+                    </div>
+                    {selectedRun.outcome === "died" &&
+                      selectedRun.namedSlain > 0 &&
+                      selectedRun.claimed === 0 &&
+                      onGoToBeasts && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedRun(null);
+                            onGoToBeasts();
+                          }}
+                          className={BTN_SM_SECONDARY}
+                        >
+                          Check Unclaimed Beasts
+                        </button>
+                      )}
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -368,6 +426,15 @@ export function AnalyticsView({ runs }: AnalyticsViewProps) {
                           <span className="truncate font-medium text-[#f4f7f3]">
                             &ldquo;{b.prefix} {b.suffix}&rdquo; {b.species}
                           </span>
+                          {b.captureKind === "yoinked" ? (
+                            <span className="rounded-[2px] border border-purple-400/50 bg-purple-400/12 px-1.5 py-0.5 font-mono-num text-[9px] font-bold uppercase text-purple-300 shrink-0">
+                              YOINKED
+                            </span>
+                          ) : b.captureKind === "minted" ? (
+                            <span className="rounded-[2px] border border-[#80ff00]/40 bg-[#80ff00]/10 px-1.5 py-0.5 font-mono-num text-[9px] font-bold uppercase text-[#80ff00] shrink-0">
+                              MINTED
+                            </span>
+                          ) : null}
                         </div>
                         <span className="font-mono-num text-[11px] text-[#8a9488] shrink-0">
                           L{b.level} {b.attackType.toUpperCase()}

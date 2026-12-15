@@ -1,8 +1,9 @@
 import { Info, Minus, Plus, RotateCcw, Settings2, X } from "lucide-react";
 import { useState } from "react";
-import { DUNGEON_META, RISK_PROFILE_PRESETS } from "../data/mockState";
+import { DUNGEON_META, GAS_PRESETS, RISK_PROFILE_PRESETS } from "../data/mockState";
 import type {
   DungeonMode,
+  GasTelemetry,
   MissionType,
   ModePolicyConfig,
   ModePolicyParams,
@@ -13,6 +14,7 @@ import { BTN_HIGHLIGHT, BTN_PRIMARY, INPUT_SHARP } from "./ui/styles";
 
 interface MissionViewProps {
   strategy: StrategyConfig;
+  gas: GasTelemetry;
   isLiveMode?: boolean;
   runnerRunning?: boolean;
   onChangeStrategy: (patch: Partial<StrategyConfig>) => void;
@@ -30,36 +32,6 @@ interface MissionViewProps {
   onSaveSettings: () => void;
   onGoToArena: () => void;
 }
-
-const GAS_PRESETS: {
-  id: "strict" | "balanced" | "relaxed";
-  label: string;
-  desc: string;
-  maxL2: number;
-  maxL1Data: number;
-}[] = [
-  {
-    id: "strict",
-    label: "Strict",
-    desc: "Cheapest blocks only",
-    maxL2: 40,
-    maxL1Data: 70,
-  },
-  {
-    id: "balanced",
-    label: "Balanced",
-    desc: "Recommended default",
-    maxL2: 60,
-    maxL1Data: 100,
-  },
-  {
-    id: "relaxed",
-    label: "Relaxed",
-    desc: "Push through busy blocks",
-    maxL2: 120,
-    maxL1Data: 200,
-  },
-];
 
 const DUNGEON_ORDER: DungeonMode[] = ["lootBag", "abstract", "beastMode"];
 const PROFILE_ORDER: RiskProfileId[] = ["survival", "balanced", "hunt"];
@@ -389,6 +361,7 @@ function ModePolicyHeaderAndControls({
 
 export function MissionView({
   strategy,
+  gas,
   isLiveMode = false,
   runnerRunning = false,
   onChangeStrategy,
@@ -607,7 +580,7 @@ export function MissionView({
       </section>
 
       {/* 02 // Gas Protection, Limits & RPC */}
-      <section className="sharp-surface p-5 space-y-4">
+      <section id="gas-protection" className="sharp-surface p-5 space-y-4 scroll-mt-20">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-2.5">
             <span className="font-mono-num text-xs font-bold text-[#80ff00]">02</span>
@@ -651,6 +624,103 @@ export function MissionView({
                 >
                   <Settings2 className="h-3.5 w-3.5" />
                 </button>
+              </div>
+            </div>
+
+            {/* Live Network Gas vs Max Thresholds */}
+            <div className="rounded-[2px] border border-[#1a2619] bg-black p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-[10px]">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-[2px] border px-1.5 py-0.5 font-bold uppercase ${
+                      gas.status === "spike"
+                        ? "border-[#ff4d4d]/55 bg-[#160606] text-[#ff8888]"
+                        : gas.status === "high"
+                          ? "border-orange-400/45 bg-[#120a04] text-orange-200"
+                          : gas.status === "moderate"
+                            ? "border-yellow-400/35 bg-[#0e0d05] text-yellow-200"
+                            : "border-[#233321] bg-[#090e09] text-[#80ff00]"
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 ${
+                        gas.status === "spike"
+                          ? "bg-[#ff4d4d]"
+                          : gas.status === "high"
+                            ? "bg-orange-400"
+                            : gas.status === "moderate"
+                              ? "bg-yellow-400"
+                              : "bg-[#80ff00]"
+                      }`}
+                    />
+                    {gas.status === "spike"
+                      ? "PAUSED (SPIKE)"
+                      : gas.status === "high"
+                        ? "HIGH"
+                        : gas.status === "moderate"
+                          ? "MEDIUM"
+                          : "LOW"}
+                  </span>
+                  <span className="text-[#98a296]">
+                    ~{gas.estStrkPerMove.toFixed(4)} STRK/move
+                  </span>
+                </div>
+                <span className="text-[#6d776b]">Updated {gas.updatedAt}</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {[
+                  {
+                    label: "LIVE L2 GAS",
+                    current: gas.l2Gfri,
+                    max: strategy.maxL2Gfri,
+                  },
+                  {
+                    label: "LIVE L1 DATA",
+                    current: gas.l1DataGfri,
+                    max: strategy.maxL1DataGfri,
+                  },
+                ].map((m) => {
+                  const ratio = m.max > 0 ? m.current / m.max : 0;
+                  const over = m.max > 0 && m.current > m.max;
+                  const warn = !over && ratio >= 0.8;
+                  const pct = Math.min(100, Math.max(4, Math.round(ratio * 100)));
+                  return (
+                    <div key={m.label} className="space-y-1">
+                      <div className="flex items-center justify-between font-mono-num text-[11px]">
+                        <span className="text-[#8a9488]">{m.label}</span>
+                        <span
+                          className={`font-semibold ${
+                            over
+                              ? "text-[#ff7070]"
+                              : warn
+                                ? "text-amber-300"
+                                : "text-[#f4f7f3]"
+                          }`}
+                        >
+                          {m.current.toFixed(1)} / {m.max} gfri
+                          {over && (
+                            <span className="ml-1.5 text-[9px] font-bold text-[#ff7070]">
+                              OVER LIMIT
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden border border-[#1d2b1c] bg-[#040704]">
+                        <div
+                          className={`h-full transition-all duration-300 ${
+                            over
+                              ? "bg-[#ff4d4d]"
+                              : warn
+                                ? "bg-amber-400"
+                                : "bg-[#80ff00]"
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -698,7 +768,7 @@ export function MissionView({
                     onChange={(next) => onChangeStrategy({ maxL2Gfri: next })}
                   />
                   <span className="block font-mono-num text-[10px] text-[#6d776b]">
-                    Normal ~18 gfri (1 gfri = 10^-9 STRK)
+                    Live: {gas.l2Gfri.toFixed(1)} gfri · Normal ~18 gfri
                   </span>
                 </div>
 
@@ -708,15 +778,15 @@ export function MissionView({
                   </span>
                   <NumberStepper
                     value={strategy.maxL1DataGfri}
-                    min={10}
-                    max={500}
-                    step={10}
+                    min={100}
+                    max={20000}
+                    step={100}
                     fullWidth
                     ariaLabel="Max L1 Data Gas (gfri)"
                     onChange={(next) => onChangeStrategy({ maxL1DataGfri: next })}
                   />
                   <span className="block font-mono-num text-[10px] text-[#6d776b]">
-                    Normal ~25 gfri (L1 blob data)
+                    Live: {gas.l1DataGfri.toFixed(1)} gfri · Minor impact (~0.0016 STRK per 1000 gfri)
                   </span>
                 </div>
               </div>
