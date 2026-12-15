@@ -737,13 +737,15 @@ export function ArenaView({
               <div className="space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono-num text-xs font-bold text-[#98a296]">
-                      #{seat.gameId}
-                    </span>
                     <DungeonBadge dungeon={seat.dungeon} bagId={seat.bagId} />
                     <MissionBadge mission={seat.mission} targetLevel={seat.targetLevel} />
                   </div>
-                  <SeatStatusPill status={seat.status} />
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono-num text-[10px] text-[#636e62]">
+                      #{seat.gameId}
+                    </span>
+                    <SeatStatusPill status={seat.status} />
+                  </div>
                 </div>
 
                 {/* Level, HP & Gold Vitals */}
