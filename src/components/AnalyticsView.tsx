@@ -114,8 +114,8 @@ export function AnalyticsView({ runs, loading = false, onGoToBeasts }: Analytics
       </div>
 
       {/* Tier Distribution Bar Chart */}
-      <div className="sharp-surface p-5 space-y-4">
-        <div className="flex items-center justify-between">
+      <div className="sharp-surface p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-1">
           <h2 className="font-mono-num text-xs font-bold uppercase tracking-[0.16em] text-[#80ff00]">
             CLAIMED BEASTS BY TIER
           </h2>
@@ -123,7 +123,7 @@ export function AnalyticsView({ runs, loading = false, onGoToBeasts }: Analytics
             LOGGED RUNS SAMPLE
           </span>
         </div>
-        <div className="grid grid-cols-5 gap-3 items-end pt-1">
+        <div className="grid grid-cols-5 gap-2 sm:gap-3 items-end pt-1">
           {([1, 2, 3, 4, 5] as BeastTier[]).map((tier) => {
             const count = stats.tiers[tier];
             const pct = Math.max(10, Math.round((count / maxTierCount) * 100));
@@ -150,10 +150,10 @@ export function AnalyticsView({ runs, loading = false, onGoToBeasts }: Analytics
         </div>
       </div>
 
-      {/* Run History Table */}
+      {/* Run History Table (desktop) & Card List (mobile) */}
       <div className="sharp-surface overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#182218] p-4">
-          <div className="flex-1 min-w-[200px] max-w-sm">
+        <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-2.5 sm:gap-3 border-b border-[#182218] p-3.5 sm:p-4">
+          <div className="w-full sm:flex-1 sm:min-w-[200px] sm:max-w-sm">
             <input
               type="text"
               value={search}
@@ -163,57 +163,126 @@ export function AnalyticsView({ runs, loading = false, onGoToBeasts }: Analytics
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-[2px] border border-[#1d2b1c] bg-black p-0.5 font-mono-num text-[11px]">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
+            <div className="grid grid-cols-4 sm:inline-flex rounded-[2px] border border-[#1d2b1c] bg-black p-0.5 font-mono-num text-[10px] sm:text-[11px]">
               {(
                 [
-                  ["all", "ALL DUNGEONS"],
-                  ["lootBag", "LOOT"],
-                  ["abstract", "ABSTRACT"],
-                  ["beastMode", "BEAST MODE"],
+                  ["all", "ALL", "ALL DUNGEONS"],
+                  ["lootBag", "LOOT", "LOOT"],
+                  ["abstract", "ABSTRACT", "ABSTRACT"],
+                  ["beastMode", "BEAST", "BEAST MODE"],
                 ] as const
-              ).map(([val, label]) => (
+              ).map(([val, mobileLabel, fullLabel]) => (
                 <button
                   key={val}
                   type="button"
                   onClick={() => setDungeonFilter(val)}
-                  className={`rounded-[2px] px-2.5 py-1 font-semibold cursor-pointer ${
+                  className={`rounded-[2px] px-1.5 sm:px-2.5 py-1.5 sm:py-1 text-center font-semibold cursor-pointer ${
                     dungeonFilter === val
                       ? "bg-[#80ff00]/14 text-[#80ff00]"
                       : "text-[#8a9488] hover:text-[#f4f7f3]"
                   }`}
                 >
-                  {label}
+                  <span className="sm:hidden">{mobileLabel}</span>
+                  <span className="hidden sm:inline">{fullLabel}</span>
                 </button>
               ))}
             </div>
 
-            <div className="inline-flex rounded-[2px] border border-[#1d2b1c] bg-black p-0.5 font-mono-num text-[11px]">
+            <div className="grid grid-cols-3 sm:inline-flex rounded-[2px] border border-[#1d2b1c] bg-black p-0.5 font-mono-num text-[10px] sm:text-[11px]">
               {(
                 [
-                  ["all", "ALL OUTCOMES"],
-                  ["died", "BEAST FARM"],
-                  ["returned", "RETURNED ALIVE"],
+                  ["all", "ALL", "ALL OUTCOMES"],
+                  ["died", "BEAST FARM", "BEAST FARM"],
+                  ["returned", "RETURNED", "RETURNED ALIVE"],
                 ] as const
-              ).map(([val, label]) => (
+              ).map(([val, mobileLabel, fullLabel]) => (
                 <button
                   key={val}
                   type="button"
                   onClick={() => setOutcomeFilter(val)}
-                  className={`rounded-[2px] px-2.5 py-1 font-semibold cursor-pointer ${
+                  className={`rounded-[2px] px-1.5 sm:px-2.5 py-1.5 sm:py-1 text-center font-semibold cursor-pointer ${
                     outcomeFilter === val
                       ? "bg-sky-400/14 text-sky-300"
                       : "text-[#8a9488] hover:text-[#f4f7f3]"
                   }`}
                 >
-                  {label}
+                  <span className="sm:hidden">{mobileLabel}</span>
+                  <span className="hidden sm:inline">{fullLabel}</span>
                 </button>
               ))}
             </div>
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Tappable Cards */}
+        <div className="md:hidden divide-y divide-[#151e14]">
+          {filtered.length === 0 ? (
+            <div className="px-4 py-12 text-center text-xs text-[#8a9488]">
+              {runs.length === 0 ? (
+                loading ? (
+                  <span className="font-mono-num text-[#80ff00] animate-pulse">
+                    Loading run history...
+                  </span>
+                ) : (
+                  "No completed runs tracked yet. Start a mission or toggle Mock Data in the header to preview analytics."
+                )
+              ) : (
+                "No runs match your current filters."
+              )}
+            </div>
+          ) : (
+            filtered.map((run) => (
+              <button
+                key={run.id}
+                type="button"
+                onClick={() => setSelectedRun(run)}
+                className="w-full text-left p-3.5 space-y-2.5 hover:bg-[#0b130a] transition-colors cursor-pointer"
+              >
+                <div className="flex items-start justify-between gap-2 font-mono-num">
+                  <div>
+                    <div className="text-xs font-bold text-[#f4f7f3]">#{run.id}</div>
+                    <div className="text-[10px] text-[#737e71]">{run.startedAt}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xs font-bold text-[#80ff00]">L{run.level}</div>
+                    <div className="text-[11px] font-semibold text-[#f4f7f3]">
+                      {run.totalStrk.toFixed(2)} STRK
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <DungeonBadge dungeon={run.dungeon} bagId={run.bagId} />
+                  <MissionBadge mission={run.mission} targetLevel={run.targetLevel} />
+                  {run.outcome === "returned" && (
+                    <span className="inline-flex items-center rounded-[2px] border border-sky-400/45 bg-sky-400/12 px-2 py-0.5 font-mono-num text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+                      RETURNED ALIVE
+                    </span>
+                  )}
+                  {run.unclaimedCount && run.unclaimedCount > 0 ? (
+                    <span className="inline-flex items-center rounded-[2px] border border-amber-400/50 bg-amber-400/12 px-1.5 py-0.5 font-mono-num text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                      +{run.unclaimedCount} UNCLAIMED
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-mono-num text-[#8a9488] shrink-0">
+                    {run.moves} moves ·{" "}
+                    <span className="text-[#80ff00] font-semibold">{run.claimed}</span>
+                    <span className="text-[#6d776b]">/{run.namedSlain}</span> beasts
+                  </span>
+                  {run.outcome !== "returned" && (
+                    <span className="text-[#98a296] truncate text-right">{run.ending}</span>
+                  )}
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-[#182218] bg-[#040704] font-mono-num text-[10px] uppercase tracking-wider text-[#7a8478]">
               <tr>
@@ -312,11 +381,11 @@ export function AnalyticsView({ runs, loading = false, onGoToBeasts }: Analytics
             className="fixed inset-0 bg-black/80 backdrop-blur-xs"
             onClick={() => setSelectedRun(null)}
           />
-          <div className="sharp-surface relative z-10 flex h-full w-full max-w-md flex-col justify-between overflow-y-auto p-6">
+          <div className="sharp-surface relative z-10 flex h-full w-full max-w-md flex-col justify-between overflow-y-auto p-4 sm:p-6">
             <div className="space-y-5">
               <div className="flex items-start justify-between gap-3 border-b border-[#182218] pb-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono-num text-base font-bold text-[#80ff00]">
                       RUN #{selectedRun.id}
                     </span>
@@ -455,7 +524,7 @@ export function AnalyticsView({ runs, loading = false, onGoToBeasts }: Analytics
               </div>
             </div>
 
-            <div className="mt-6 border-t border-[#182218] pt-4 flex items-center justify-between text-xs">
+            <div className="mt-6 border-t border-[#182218] pt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-mono-num text-[11px] text-[#737e71]">
                 TX {shortAddr(selectedRun.txHash, 8, 6)}
               </span>

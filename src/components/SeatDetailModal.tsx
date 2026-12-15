@@ -24,9 +24,9 @@ export function SeatDetailModal({ seat, onClose, onReturnSeat }: SeatDetailModal
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
       <div className="fixed inset-0 bg-black/85 backdrop-blur-sm" onClick={onClose} />
-      <div className="sharp-surface relative z-10 w-full max-w-2xl max-h-[88vh] overflow-y-auto p-6 space-y-5">
+      <div className="sharp-surface relative z-10 w-full max-w-2xl max-h-[88vh] overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-5">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[#182218] pb-4">
           <div className="space-y-1.5">
@@ -103,7 +103,7 @@ export function SeatDetailModal({ seat, onClose, onReturnSeat }: SeatDetailModal
           </div>
 
           <div className="card-surface p-4 flex flex-col justify-between space-y-3">
-            <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-wider text-[#7a8478]">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono-num text-[10px] uppercase tracking-wider text-[#7a8478]">
               <span>CURRENT ENCOUNTER</span>
               {seat.encounter?.isNamed &&
                 (seat.encounter.captureStatus === "evolving" ? (
@@ -167,7 +167,7 @@ export function SeatDetailModal({ seat, onClose, onReturnSeat }: SeatDetailModal
               </div>
             )}
 
-            <div className="flex items-center justify-between rounded-[2px] border border-[#1d2b1c] bg-black px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-[#1d2b1c] bg-black px-3 py-2 text-xs">
               <span className="font-mono-num text-[10px] uppercase tracking-wider text-[#7a8478]">
                 POLICY DECISION
               </span>
@@ -228,16 +228,18 @@ export function SeatDetailModal({ seat, onClose, onReturnSeat }: SeatDetailModal
             {seat.recentLogs.map((log) => (
               <div
                 key={`${log.move}-${log.timestamp}`}
-                className="flex items-center justify-between gap-3 rounded-[2px] border border-[#192618] bg-black px-3 py-2 text-xs"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-3 rounded-[2px] border border-[#192618] bg-black px-3 py-2 text-xs"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="font-mono-num text-[11px] text-[#737e71]">#{log.move}</span>
+                <div className="flex flex-wrap sm:flex-nowrap items-baseline sm:items-center gap-x-2 gap-y-0.5 min-w-0">
+                  <span className="font-mono-num text-[11px] text-[#737e71] shrink-0">
+                    #{log.move}
+                  </span>
                   <span className="font-mono-num text-[11px] font-bold uppercase text-[#80ff00] shrink-0">
                     {log.action}
                   </span>
-                  <span className="text-[#c7d1c5] truncate">{log.detail}</span>
+                  <span className="text-[#c7d1c5] break-words sm:truncate">{log.detail}</span>
                 </div>
-                <span className="font-mono-num text-[11px] text-[#737e71] shrink-0">
+                <span className="font-mono-num text-[10px] sm:text-[11px] text-[#737e71] shrink-0">
                   {log.timestamp}
                 </span>
               </div>
@@ -246,16 +248,16 @@ export function SeatDetailModal({ seat, onClose, onReturnSeat }: SeatDetailModal
         </div>
 
         {/* Footer Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#182218] pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#182218] pt-4">
           <a
             href={`https://www.lootsurvivor.io/watch?id=${seat.gameId}`}
             target="_blank"
             rel="noreferrer"
-            className={BTN_SM_SECONDARY}
+            className={`${BTN_SM_SECONDARY} w-full sm:w-auto`}
           >
             Open Official Spectator
           </a>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
             {seat.mission === "level_grind" && onReturnSeat && (
               <button
                 type="button"
@@ -263,12 +265,16 @@ export function SeatDetailModal({ seat, onClose, onReturnSeat }: SeatDetailModal
                   onReturnSeat(seat.gameId);
                   onClose();
                 }}
-                className={BTN_SM_CYAN}
+                className={`${BTN_SM_CYAN} flex-1 sm:flex-none`}
               >
                 Return Surviving NFT
               </button>
             )}
-            <button type="button" onClick={onClose} className={BTN_SM_SECONDARY}>
+            <button
+              type="button"
+              onClick={onClose}
+              className={`${BTN_SM_SECONDARY} flex-1 sm:flex-none`}
+            >
               Close
             </button>
           </div>

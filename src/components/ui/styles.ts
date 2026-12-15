@@ -29,4 +29,4 @@ export const BTN_SM_DANGER =
   "inline-flex items-center justify-center rounded-[2px] border border-[#ff4d4d]/50 bg-[#ff4d4d]/12 px-3 py-1.5 font-mono-num text-[11px] font-bold uppercase tracking-wider text-[#ff7070] hover:bg-[#ff4d4d] hover:text-black disabled:opacity-40 transition-colors cursor-pointer";
 
 export const INPUT_SHARP =
-  "w-full rounded-[2px] border border-[#223320] bg-black px-3 py-2 font-mono-num text-xs text-[#f4f7f3] placeholder:text-[#5c665b] focus:border-[#80ff00] focus:outline-none";
+  "w-full rounded-[2px] border border-[#223320] bg-black px-3 py-2 font-mono-num text-base sm:text-xs text-[#f4f7f3] placeholder:text-[#5c665b] focus:border-[#80ff00] focus:outline-none";

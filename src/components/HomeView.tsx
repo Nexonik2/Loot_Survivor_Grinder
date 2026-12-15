@@ -125,9 +125,9 @@ export function HomeView({
         />
 
         {/* Left-aligned Hero Copy */}
-        <div className="relative z-10 mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8 lg:py-24">
-          <div className="max-w-2xl space-y-6 text-left flex flex-col items-start">
-            <div className="inline-flex items-center gap-2.5 font-mono-num text-xs uppercase tracking-[0.18em] text-[#80ff00]">
+        <div className="relative z-10 mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-20 lg:px-8 lg:py-24">
+          <div className="max-w-2xl space-y-5 sm:space-y-6 text-left flex flex-col items-start">
+            <div className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono-num text-xs uppercase tracking-[0.18em] text-[#80ff00]">
               <img
                 src={icon.skull}
                 alt=""
@@ -146,12 +146,12 @@ export function HomeView({
               Farm collectible beasts or grind fresh games to your target level while you are away. Everything runs locally in your browser.
             </p>
 
-            <div className="flex flex-wrap items-center justify-start gap-3 pt-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-start gap-2.5 sm:gap-3 pt-2 w-full sm:w-auto">
               {wallet.connected ? (
                 <button
                   type="button"
                   onClick={() => onNavigate("vault")}
-                  className={BTN_PRIMARY}
+                  className={`${BTN_PRIMARY} w-full sm:w-auto`}
                 >
                   Open Automation Wallet
                 </button>
@@ -159,7 +159,7 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={onOpenWalletModal}
-                  className={BTN_PRIMARY}
+                  className={`${BTN_PRIMARY} w-full sm:w-auto`}
                 >
                   Connect Wallet
                 </button>
@@ -168,7 +168,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={() => onNavigate("arena")}
-                className={BTN_SECONDARY}
+                className={`${BTN_SECONDARY} w-full sm:w-auto`}
               >
                 Open Live Arena
               </button>
@@ -196,7 +196,7 @@ export function HomeView({
       </section>
 
       {/* MAIN CONTENT BODY */}
-      <div className="mx-auto max-w-6xl space-y-16 px-4 py-14 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-6xl space-y-12 sm:space-y-16 px-4 py-10 sm:py-14 sm:px-6 lg:px-8">
         {/* TWO MAIN MODES */}
         <section className="space-y-6">
           <div className="space-y-1.5">
@@ -210,7 +210,7 @@ export function HomeView({
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Mode Card 1: Beast Farming (static 256x256 Gashadokuro backdrop) */}
-            <div className="sharp-surface-hover group relative overflow-hidden p-6 sm:p-8 flex flex-col justify-between min-h-[330px]">
+            <div className="sharp-surface-hover group relative overflow-hidden p-5 sm:p-8 flex flex-col justify-between sm:min-h-[330px]">
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 overflow-hidden"
@@ -219,7 +219,7 @@ export function HomeView({
                 <img
                   src={beastArt("Gashadokuro", "lootBag")}
                   alt=""
-                  className="absolute -right-4 -bottom-4 h-64 w-64 object-contain pixel-art opacity-35 group-hover:opacity-55 transition-opacity duration-300 select-none"
+                  className="absolute -right-4 -bottom-4 h-40 w-40 sm:h-64 sm:w-64 object-contain pixel-art opacity-25 sm:opacity-35 group-hover:opacity-55 transition-opacity duration-300 select-none"
                 />
                 <div className="absolute inset-0 bg-gradient-to-r from-[#050805] via-[#050805]/85 to-transparent" />
               </div>
@@ -233,7 +233,7 @@ export function HomeView({
                   Plays your games from start to finish with a strategy tuned to your dungeon. New beasts are automatically sent to your wallet (in batches to save gas).
                 </p>
 
-                <div className="h-px w-56 bg-gradient-to-r from-[#243622] via-[#192618] to-transparent" />
+                <div className="h-px w-40 sm:w-56 bg-gradient-to-r from-[#243622] via-[#192618] to-transparent" />
 
                 <ul className="space-y-2 font-mono-num text-xs text-[#c7d1c5]">
                   <li>+ Checks onchain odds before making a choice</li>
@@ -242,11 +242,11 @@ export function HomeView({
                 </ul>
               </div>
 
-              <div className="relative z-10 mt-8">
+              <div className="relative z-10 mt-6 sm:mt-8">
                 <button
                   type="button"
                   onClick={() => onStartMissionMode("beast_farm")}
-                  className={BTN_HIGHLIGHT}
+                  className={`${BTN_HIGHLIGHT} w-full sm:w-auto`}
                 >
                   Set up Beast Farming
                 </button>
@@ -254,7 +254,7 @@ export function HomeView({
             </div>
 
             {/* Mode Card 2: Leveling Skip (256x256 Katana pixel backdrop at exact 1x) */}
-            <div className="sharp-surface-hover group relative overflow-hidden p-6 sm:p-8 flex flex-col justify-between min-h-[330px]">
+            <div className="sharp-surface-hover group relative overflow-hidden p-5 sm:p-8 flex flex-col justify-between sm:min-h-[330px]">
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 overflow-hidden"
@@ -263,7 +263,7 @@ export function HomeView({
                 <img
                   src={lootArt("Katana")}
                   alt=""
-                  className="absolute -right-4 -bottom-4 h-64 w-64 object-contain pixel-art opacity-30 group-hover:opacity-45 transition-opacity duration-300 select-none"
+                  className="absolute -right-4 -bottom-4 h-40 w-40 sm:h-64 sm:w-64 object-contain pixel-art opacity-20 sm:opacity-30 group-hover:opacity-45 transition-opacity duration-300 select-none"
                 />
                 <div className="absolute inset-0 bg-gradient-to-r from-[#050805] via-[#050805]/85 to-transparent" />
               </div>
@@ -277,7 +277,7 @@ export function HomeView({
                   Skip the early game. The automation plays your games until a level of your choice is reached. All surviving runs are sent back to your wallet.
                 </p>
 
-                <div className="h-px w-56 bg-gradient-to-r from-[#243622] via-[#192618] to-transparent" />
+                <div className="h-px w-40 sm:w-56 bg-gradient-to-r from-[#243622] via-[#192618] to-transparent" />
 
                 <ul className="space-y-2 font-mono-num text-xs text-[#c7d1c5]">
                   <li>+ Pick a target level: 5-30</li>
@@ -286,11 +286,11 @@ export function HomeView({
                 </ul>
               </div>
 
-              <div className="relative z-10 mt-8">
+              <div className="relative z-10 mt-6 sm:mt-8">
                 <button
                   type="button"
                   onClick={() => onStartMissionMode("level_grind")}
-                  className={BTN_HIGHLIGHT}
+                  className={`${BTN_HIGHLIGHT} w-full sm:w-auto`}
                 >
                   Set up Leveling Skip
                 </button>
@@ -361,7 +361,7 @@ export function HomeView({
             ].map((item) => (
               <div
                 key={item.step}
-                className="sharp-surface-hover flex flex-col justify-between p-6 space-y-6"
+                className="sharp-surface-hover flex flex-col justify-between p-5 sm:p-6 space-y-5 sm:space-y-6"
               >
                 <div className="space-y-2.5">
                   <div className="font-mono-num text-xs font-bold text-[#80ff00]">
@@ -376,7 +376,7 @@ export function HomeView({
                   <button
                     type="button"
                     onClick={item.onClick}
-                    className={BTN_SECONDARY}
+                    className={`${BTN_SECONDARY} w-full sm:w-auto`}
                   >
                     {item.action}
                   </button>
@@ -401,10 +401,10 @@ export function HomeView({
             {sections.map((sec) => (
               <div
                 key={sec.tab}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 px-5 py-4 sm:px-6 hover:bg-[#0b120b] transition-colors"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 px-4 py-4 sm:px-6 hover:bg-[#0b120b] transition-colors"
               >
                 <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                     <h3 className="font-display text-base font-bold text-[#f4f7f3]">
                       {sec.name}
                     </h3>
@@ -418,7 +418,7 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={() => onNavigate(sec.tab)}
-                  className={`${BTN_SECONDARY} shrink-0 w-fit`}
+                  className={`${BTN_SECONDARY} shrink-0 w-full sm:w-fit`}
                 >
                   {sec.cta}
                 </button>

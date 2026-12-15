@@ -95,9 +95,9 @@ export function WalletModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
       <div className="fixed inset-0 bg-black/85 backdrop-blur-sm" onClick={onClose} />
-      <div className="sharp-surface relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-5">
+      <div className="sharp-surface relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-5">
         <div className="flex items-start justify-between gap-4 border-b border-[#182218] pb-4">
           <div>
             <div className="font-mono-num text-[10px] font-bold uppercase tracking-[0.18em] text-[#80ff00]">
@@ -167,14 +167,14 @@ export function WalletModal({
                     {wallet.burnerDeployed ? "DEPLOYED" : "SEND STRK & GAMES HERE"}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <div className="flex-1 font-mono-num text-xs text-[#80ff00] break-all bg-black rounded-[2px] px-3 py-2 border border-[#1f2e1e]">
                     {wallet.burnerAddress}
                   </div>
                   <button
                     type="button"
                     onClick={() => copyValue("automation", wallet.burnerAddress)}
-                    className={`${BTN_SM_HIGHLIGHT} shrink-0 py-2`}
+                    className={`${BTN_SM_HIGHLIGHT} w-full sm:w-auto shrink-0 py-2`}
                   >
                     {copiedField === "automation" ? "Copied" : "Copy"}
                   </button>
@@ -207,14 +207,14 @@ export function WalletModal({
                   </span>
                 </div>
                 {wallet.destinationAddress ? (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                     <div className="flex-1 font-mono-num text-xs text-[#f4f7f3] break-all bg-black rounded-[2px] px-3 py-2 border border-[#1f2e1e]">
                       {wallet.destinationAddress}
                     </div>
                     <button
                       type="button"
                       onClick={() => copyValue("destination", wallet.destinationAddress)}
-                      className={`${BTN_SM_HIGHLIGHT} shrink-0 py-2`}
+                      className={`${BTN_SM_HIGHLIGHT} w-full sm:w-auto shrink-0 py-2`}
                     >
                       {copiedField === "destination" ? "Copied" : "Copy"}
                     </button>
@@ -227,21 +227,21 @@ export function WalletModal({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+            <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => {
                   onDisconnect();
                   onClose();
                 }}
-                className={BTN_SM_DANGER}
+                className={`${BTN_SM_DANGER} w-full sm:w-auto`}
               >
                 Disconnect &amp; Clear Session
               </button>
-              <button type="button" onClick={onOpenWalletTab} className={BTN_SM_HIGHLIGHT}>
+              <button type="button" onClick={onOpenWalletTab} className={`${BTN_SM_HIGHLIGHT} w-full sm:w-auto`}>
                 Open Wallet Tab
               </button>
-              <button type="button" onClick={onClose} className={BTN_PRIMARY}>
+              <button type="button" onClick={onClose} className={`${BTN_PRIMARY} w-full sm:w-auto`}>
                 Done
               </button>
             </div>

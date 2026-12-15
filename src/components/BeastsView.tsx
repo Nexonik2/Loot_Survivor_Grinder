@@ -176,7 +176,7 @@ export function BeastsView({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="flex items-center gap-2.5 shrink-0 ml-auto">
                       {onClaimOutstandingGame && (
                         <button
                           type="button"
@@ -227,7 +227,7 @@ export function BeastsView({
                             </span>{" "}
                             <span className="font-semibold text-[#f4f7f3]">{b.species}</span>
                           </div>
-                          <div className="flex items-center justify-between gap-2 font-mono-num text-[10px]">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono-num text-[10px]">
                             <span className="text-[#8a9488]">
                               <span className={`font-bold ${TIER_TEXT_COLOR[b.tier]}`}>
                                 T{b.tier}
@@ -257,13 +257,13 @@ export function BeastsView({
 
       {/* Top Tier Summary + Batch Sweep */}
       <div className="sharp-surface p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-5 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
           {([1, 2, 3, 4, 5] as BeastTier[]).map((tier) => (
             <button
               key={tier}
               type="button"
               onClick={() => setTierFilter(tierFilter === tier ? "all" : tier)}
-              className={`flex items-center gap-2.5 rounded-[2px] border px-3 py-2 transition-colors cursor-pointer ${
+              className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2.5 rounded-[2px] border px-2 sm:px-3 py-2 transition-colors cursor-pointer ${
                 tierFilter === tier
                   ? "border-[#80ff00] bg-[#0d190c]"
                   : "border-[#1d2b1c] bg-black hover:border-[#344e32]"
@@ -277,7 +277,7 @@ export function BeastsView({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 sm:gap-4">
           <div className="text-left lg:text-right">
             <div className="font-mono-num text-xs font-semibold text-[#f4f7f3]">
               IN AUTOMATION WALLET:{" "}
@@ -295,7 +295,7 @@ export function BeastsView({
             type="button"
             onClick={onSweepBeasts}
             disabled={effectiveHeldCount === 0}
-            className={BTN_HIGHLIGHT}
+            className={`${BTN_HIGHLIGHT} w-full sm:w-auto`}
           >
             Sweep Held ({effectiveHeldCount})
           </button>
@@ -303,8 +303,8 @@ export function BeastsView({
       </div>
 
       {/* Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex-1 min-w-[220px] max-w-sm">
+      <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-2.5 sm:gap-3">
+        <div className="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
           <input
             type="text"
             value={query}
@@ -314,52 +314,54 @@ export function BeastsView({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
           {/* Collection Segmented Tabs */}
-          <div className="inline-flex rounded-[2px] border border-[#1d2b1c] bg-black p-0.5 font-mono-num text-[11px]">
+          <div className="grid grid-cols-4 sm:inline-flex rounded-[2px] border border-[#1d2b1c] bg-black p-0.5 font-mono-num text-[10px] sm:text-[11px]">
             {(
               [
-                ["all", "ALL"],
-                ["lootBag", "LOOT"],
-                ["abstract", "ABSTRACT"],
-                ["beastMode", "BEAST MODE"],
+                ["all", "ALL", "ALL"],
+                ["lootBag", "LOOT", "LOOT"],
+                ["abstract", "ABSTRACT", "ABSTRACT"],
+                ["beastMode", "BEAST", "BEAST MODE"],
               ] as const
-            ).map(([val, label]) => (
+            ).map(([val, mobileLabel, fullLabel]) => (
               <button
                 key={val}
                 type="button"
                 onClick={() => setCollectionFilter(val)}
-                className={`rounded-[2px] px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
+                className={`rounded-[2px] px-1.5 sm:px-2.5 py-1.5 sm:py-1 text-center font-semibold transition-colors cursor-pointer ${
                   collectionFilter === val
                     ? "bg-[#80ff00]/14 text-[#80ff00]"
                     : "text-[#8a9488] hover:text-[#f4f7f3]"
                 }`}
               >
-                {label}
+                <span className="sm:hidden">{mobileLabel}</span>
+                <span className="hidden sm:inline">{fullLabel}</span>
               </button>
             ))}
           </div>
 
           {/* Status Segmented Tabs */}
-          <div className="inline-flex rounded-[2px] border border-[#1d2b1c] bg-black p-0.5 font-mono-num text-[11px]">
+          <div className="grid grid-cols-3 sm:inline-flex rounded-[2px] border border-[#1d2b1c] bg-black p-0.5 font-mono-num text-[10px] sm:text-[11px]">
             {(
               [
-                ["all", "ALL STATUS"],
-                ["held", "IN AUTOMATION WALLET"],
-                ["swept", "IN MAIN WALLET"],
+                ["all", "ALL", "ALL STATUS"],
+                ["held", "AUTOMATION", "IN AUTOMATION WALLET"],
+                ["swept", "MAIN", "IN MAIN WALLET"],
               ] as const
-            ).map(([val, label]) => (
+            ).map(([val, mobileLabel, fullLabel]) => (
               <button
                 key={val}
                 type="button"
                 onClick={() => setStatusFilter(val)}
-                className={`rounded-[2px] px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
+                className={`rounded-[2px] px-1.5 sm:px-2.5 py-1.5 sm:py-1 text-center font-semibold transition-colors cursor-pointer ${
                   statusFilter === val
                     ? "bg-[#80ff00]/14 text-[#80ff00]"
                     : "text-[#8a9488] hover:text-[#f4f7f3]"
                 }`}
               >
-                {label}
+                <span className="sm:hidden">{mobileLabel}</span>
+                <span className="hidden sm:inline">{fullLabel}</span>
               </button>
             ))}
           </div>
@@ -430,13 +432,18 @@ export function BeastsView({
                           : "border-[#80ff00]/35 bg-[#80ff00]/10 text-[#80ff00]"
                       }`}
                     >
-                      {beast.status === "held" ? "IN AUTOMATION WALLET" : "IN MAIN WALLET"}
+                      <span className="sm:hidden">
+                        {beast.status === "held" ? "AUTOMATION" : "MAIN WALLET"}
+                      </span>
+                      <span className="hidden sm:inline">
+                        {beast.status === "held" ? "IN AUTOMATION WALLET" : "IN MAIN WALLET"}
+                      </span>
                     </span>
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between border-t border-[#182218] pt-2 text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-[#182218] pt-2 text-[11px]">
                 <DungeonBadge dungeon={beast.collection} bagId={beast.bagId} />
                 <span className="font-mono-num text-[10px] text-[#737e71]">
                   #{beast.gameId} · {beast.caughtAt}

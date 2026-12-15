@@ -216,7 +216,7 @@ function AutomationScheduler({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
       {/* 01: Anchored Wallet Games Inventory */}
-      <section className="rounded-[2px] border border-[#182218] bg-[#050805] lg:col-span-5 p-5 flex flex-col justify-between space-y-4">
+      <section className="rounded-[2px] border border-[#182218] bg-[#050805] lg:col-span-5 p-4 sm:p-5 flex flex-col justify-between space-y-4">
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-baseline gap-2.5">
@@ -371,7 +371,7 @@ function AutomationScheduler({
       </section>
 
       {/* 02: Primary Hero Schedule Cockpit */}
-      <section className="sharp-surface lg:col-span-7 p-5 flex flex-col justify-between space-y-5">
+      <section className="sharp-surface lg:col-span-7 p-4 sm:p-5 flex flex-col justify-between space-y-5">
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-baseline gap-2.5">
@@ -410,14 +410,16 @@ function AutomationScheduler({
                 return (
                   <div
                     key={k}
-                    className="flex items-center justify-between gap-2.5 rounded-[2px] border border-[#2a4227] bg-[#081008] px-3.5 py-2.5"
+                    className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 rounded-[2px] border border-[#2a4227] bg-[#081008] px-3 sm:px-3.5 py-2.5"
                   >
-                    <GameTitle
-                      dungeon={game.dungeon}
-                      bagId={game.bagId}
-                      tokenId={game.tokenId}
-                    />
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="min-w-0 flex-1">
+                      <GameTitle
+                        dungeon={game.dungeon}
+                        bagId={game.bagId}
+                        tokenId={game.tokenId}
+                      />
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 ml-auto">
                       <button
                         type="button"
                         title="Toggle mode between Beast Farming and Leveling Skip"
@@ -493,11 +495,11 @@ function AutomationScheduler({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={onGoToMission}
-              className="inline-flex items-center gap-2 rounded-[2px] border border-[#243622] bg-black px-3 py-2 font-mono-num text-[11px] font-semibold uppercase tracking-wider text-[#b9c4b7] hover:border-[#80ff00]/60 hover:text-[#80ff00] transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 rounded-[2px] border border-[#243622] bg-black px-3 py-2 font-mono-num text-[11px] font-semibold uppercase tracking-wider text-[#b9c4b7] hover:border-[#80ff00]/60 hover:text-[#80ff00] transition-colors cursor-pointer w-full sm:w-auto"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span>Strategy Profiles</span>
@@ -510,7 +512,7 @@ function AutomationScheduler({
                 isLiveMode &&
                 (loadingChain || !walletConnected || !walletDeployed || scheduledGames.length === 0)
               }
-              className={`${BTN_PRIMARY} shrink-0 disabled:opacity-40 disabled:cursor-not-allowed`}
+              className={`${BTN_PRIMARY} w-full sm:w-auto shrink-0 disabled:opacity-40 disabled:cursor-not-allowed`}
             >
               {isLiveMode
                 ? runnerRunning
@@ -693,11 +695,11 @@ export function ArenaView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0 border-t border-[#182218] pt-3 lg:border-t-0 lg:pt-0">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0 border-t border-[#182218] pt-3 lg:border-t-0 lg:pt-0">
             <button
               type="button"
               onClick={onToggleRunner}
-              className={runnerActive ? BTN_WARN : BTN_PRIMARY}
+              className={`${runnerActive ? BTN_WARN : BTN_PRIMARY} flex-1 sm:flex-none`}
             >
               {runnerActive ? (
                 <>
@@ -715,7 +717,7 @@ export function ArenaView({
               type="button"
               onClick={onStopAll}
               title="Gracefully halt seats after current on-chain round"
-              className={BTN_DANGER}
+              className={`${BTN_DANGER} flex-1 sm:flex-none`}
             >
               <Square className="h-3 w-3 fill-current" />
               <span>Stop</span>
@@ -769,12 +771,12 @@ export function ArenaView({
             >
               {/* Top Row */}
               <div className="space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <DungeonBadge dungeon={seat.dungeon} bagId={seat.bagId} />
                     <MissionBadge mission={seat.mission} targetLevel={seat.targetLevel} />
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0 ml-auto">
                     <span className="font-mono-num text-[10px] text-[#636e62]">
                       #{seat.gameId}
                     </span>
@@ -783,7 +785,7 @@ export function ArenaView({
                 </div>
 
                 {/* Level, HP & Gold Vitals */}
-                <div className="flex items-end justify-between gap-3">
+                <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1.5">
                   <div className="flex items-baseline gap-2">
                     <span className="font-mono-num text-3xl font-bold leading-none text-[#80ff00]">
                       L{seat.level}
@@ -792,7 +794,7 @@ export function ArenaView({
                       {seat.xp}/{seat.nextLevelXp} XP
                     </span>
                   </div>
-                  <div className="flex items-center gap-3 font-mono-num text-xs">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono-num text-xs">
                     <span className="inline-flex items-center gap-1 text-[#f4f7f3]">
                       <img src={icon.gold} alt="Gold" className="h-3.5 w-3.5 pixel-art" />
                       {seat.gold}
@@ -847,7 +849,7 @@ export function ArenaView({
 
                 {/* Encounter / Status Panel */}
                 {isTargetReached ? (
-                  <div className="flex items-center justify-between gap-3 rounded-[2px] border border-sky-400/45 bg-sky-400/10 p-3">
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 rounded-[2px] border border-sky-400/45 bg-sky-400/10 p-3">
                     <div className="min-w-0">
                       <div className="font-mono-num text-xs font-bold uppercase tracking-wider text-sky-300">
                         LEVEL {seat.targetLevel} REACHED
@@ -891,7 +893,7 @@ export function ArenaView({
                           L{seat.encounter.level}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between gap-2 font-mono-num text-[10px]">
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono-num text-[10px]">
                         <span className="text-[#8a9488]">
                           {seat.encounter.attackType.toUpperCase()} · {seat.encounter.hp}/
                           {seat.encounter.maxHp} HP
@@ -919,7 +921,7 @@ export function ArenaView({
                 )}
 
                 {/* 8-slot Compact Equipment Strip */}
-                <div className="grid grid-cols-8 gap-1.5">
+                <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
                   {seat.gear.map((item, i) => (
                     <div
                       key={i}
@@ -950,7 +952,7 @@ export function ArenaView({
               </div>
 
               {/* Decision Footer */}
-              <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#182218] pt-3">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#182218] pt-3">
                 <div className="min-w-0 flex items-center gap-2">
                   <span className="font-mono-num text-[10px] uppercase tracking-wider text-[#6d776b] shrink-0">
                     LAST:
@@ -967,7 +969,7 @@ export function ArenaView({
                 <button
                   type="button"
                   onClick={() => onInspectSeat(seat)}
-                  className={BTN_SM_SECONDARY}
+                  className={`${BTN_SM_SECONDARY} shrink-0`}
                 >
                   Inspect
                 </button>
@@ -991,7 +993,7 @@ export function ArenaView({
           <button
             type="button"
             onClick={() => setShowQueueWhileRunning((v) => !v)}
-            className={BTN_SM_HIGHLIGHT}
+            className={`${BTN_SM_HIGHLIGHT} w-full sm:w-auto`}
           >
             {showQueueWhileRunning ? "Hide Queue" : "Manage Queue & Seats"}
           </button>

@@ -179,7 +179,7 @@ export function VaultView({
                   setShowExportPrompt((v) => !v);
                 }
               }}
-              className={`${BTN_SM_HIGHLIGHT} shrink-0`}
+              className={`${BTN_SM_HIGHLIGHT} w-full sm:w-auto shrink-0`}
             >
               {wallet.backupExported ? "Backup Exported" : "Export Encrypted Backup"}
             </button>
@@ -217,7 +217,7 @@ export function VaultView({
       {/* Identity & Funding Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Automation Deposit & Balances Card */}
-        <div className="sharp-surface lg:col-span-7 p-5 space-y-5">
+        <div className="sharp-surface lg:col-span-7 p-4 sm:p-5 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-mono-num text-xs font-bold uppercase tracking-[0.16em] text-[#80ff00]">
               STARKNET AUTOMATION ADDRESS
@@ -254,14 +254,14 @@ export function VaultView({
             </div>
             {wallet.connected ? (
               <>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <div className="flex-1 rounded-[2px] border border-[#223320] bg-black px-3.5 py-2.5 font-mono-num text-xs text-[#f4f7f3] break-all">
                     {wallet.burnerAddress}
                   </div>
                   <button
                     type="button"
                     onClick={copyAddr}
-                    className={`${BTN_SM_HIGHLIGHT} shrink-0 py-2.5`}
+                    className={`${BTN_SM_HIGHLIGHT} w-full sm:w-auto shrink-0 py-2.5`}
                   >
                     {copied ? "Copied" : "Copy"}
                   </button>
@@ -325,7 +325,7 @@ export function VaultView({
                         : "NOT SET"}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                 <input
                   type="text"
                   value={destInput}
@@ -337,7 +337,7 @@ export function VaultView({
                   type="button"
                   onClick={() => onUpdateDestination(destInput)}
                   disabled={Boolean(busyAction)}
-                  className={`${BTN_SM_HIGHLIGHT} shrink-0 py-2`}
+                  className={`${BTN_SM_HIGHLIGHT} w-full sm:w-auto shrink-0 py-2`}
                 >
                   {busyAction === "verify_dest" ? "Checking..." : "Verify"}
                 </button>
@@ -472,7 +472,7 @@ export function VaultView({
                     return (
                       <div
                         key={gameKey(g)}
-                        className="flex items-center justify-between gap-2 rounded-[2px] border border-[#1a2619] bg-black px-3 py-2 text-xs"
+                        className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 rounded-[2px] border border-[#1a2619] bg-black px-3 py-2 text-xs"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span className={`h-1.5 w-1.5 shrink-0 ${dot}`} />
@@ -510,7 +510,7 @@ export function VaultView({
           )}
 
           {/* Emergency Withdraw All */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-[#ff4d4d]/35 bg-[#120606] px-4 py-3">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 rounded-[2px] border border-[#ff4d4d]/35 bg-[#120606] px-4 py-3">
             <span className="text-xs text-[#e2c2c2]">
               Done grinding? Sweep every remaining STRK token, beast, and game NFT back to your destination account.
             </span>
@@ -519,12 +519,12 @@ export function VaultView({
                 type="button"
                 onClick={() => setWithdrawConfirm(true)}
                 disabled={!wallet.connected || !destReady || Boolean(busyAction)}
-                className={BTN_SM_DANGER}
+                className={`${BTN_SM_DANGER} w-full sm:w-auto shrink-0`}
               >
                 {busyAction === "withdraw" ? "Withdrawing..." : "Withdraw All"}
               </button>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
                 <button
                   type="button"
                   onClick={() => setWithdrawConfirm(false)}
@@ -547,7 +547,7 @@ export function VaultView({
           </div>
 
           {/* Optional Tip Developer Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-[#1a2619] bg-black/75 px-4 py-3">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 rounded-[2px] border border-[#1a2619] bg-black/75 px-4 py-3">
             <div>
               <div className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#80ff00]">
                 SUPPORT LS GRINDER
@@ -560,7 +560,7 @@ export function VaultView({
               type="button"
               onClick={openTipModal}
               disabled={Boolean(busyAction)}
-              className={`${BTN_SM_HIGHLIGHT} inline-flex items-center gap-1.5`}
+              className={`${BTN_SM_HIGHLIGHT} inline-flex items-center justify-center gap-1.5 w-full sm:w-auto shrink-0`}
             >
               <Heart className="h-3.5 w-3.5" />
               <span>Tip Developer</span>
@@ -573,7 +573,7 @@ export function VaultView({
           {/* Outstanding Beast Claims Alert / Scanner */}
           {wallet.connected && !useMockData && (
             <div
-              className={`sharp-surface p-5 space-y-3 ${
+              className={`sharp-surface p-4 sm:p-5 space-y-3 ${
                 pendingClaimsCount > 0 ? "border-amber-400/55" : ""
               }`}
             >
@@ -638,7 +638,7 @@ export function VaultView({
           )}
 
           {/* Batch Beast Sweep Card */}
-          <div className="sharp-surface p-5 space-y-4">
+          <div className="sharp-surface p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-mono-num text-xs font-bold uppercase tracking-[0.16em] text-[#80ff00]">
                 COLLECTED BEASTS (BATCH SWEEP)
@@ -679,7 +679,7 @@ export function VaultView({
           </div>
 
           {/* Surviving Runs Ready to Return */}
-          <div className="sharp-surface p-5 space-y-4">
+          <div className="sharp-surface p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-mono-num text-xs font-bold uppercase tracking-[0.16em] text-sky-300">
                 SURVIVING RUNS READY TO RETURN
@@ -747,13 +747,13 @@ export function VaultView({
       {/* Tip Developer Confirmation Modal */}
       {showTipModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-sm"
           onClick={() => {
             if (busyAction !== "tip") setShowTipModal(false);
           }}
         >
           <div
-            className="sharp-surface w-full max-w-md p-5 sm:p-6 space-y-5"
+            className="sharp-surface w-full max-w-md max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4 border-b border-[#182218] pb-3.5">
@@ -865,7 +865,7 @@ export function VaultView({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-1">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => setShowTipModal(false)}
@@ -922,7 +922,7 @@ export function VaultView({
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-1">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
                     disabled={busyAction === "tip"}

@@ -230,7 +230,7 @@ function ModePolicyHeaderAndControls({
 
       {/* Risk Profile Selector + Customize Cog + Reset */}
       <div className="space-y-2 border-t border-[#182218] pt-3.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[#8a9488]">
             RISK PROFILE · {DUNGEON_META[dungeon].label.toUpperCase()}
           </span>
@@ -406,7 +406,7 @@ export function MissionView({
 
         {/* Left-Aligned Dungeon Selector Tabs Attached to Mechanics Strip */}
         <div>
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-t-[2px] border border-b-0 border-[#1a2619] bg-[#040704] p-1">
+          <div className="grid grid-cols-3 w-full sm:inline-flex sm:w-auto items-center gap-1 rounded-t-[2px] border border-b-0 border-[#1a2619] bg-[#040704] p-1">
             {DUNGEON_ORDER.map((d) => {
               const meta = DUNGEON_META[d];
               const active = selectedDungeon === d;
@@ -418,23 +418,23 @@ export function MissionView({
                   key={d}
                   type="button"
                   onClick={() => setSelectedDungeon(d)}
-                  className={`inline-flex items-center gap-2 rounded-[2px] px-3.5 py-2 font-mono-num text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-[2px] px-2 sm:px-3.5 py-2 font-mono-num text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer ${
                     active
                       ? "border border-[#80ff00]/55 bg-[#0b150b] text-[#f4f7f3]"
                       : "border border-transparent text-[#8a9488] hover:text-[#f4f7f3]"
                   }`}
                 >
-                  <span className={`h-2 w-2 ${meta.dot}`} />
-                  <span>{meta.label}</span>
+                  <span className={`h-2 w-2 shrink-0 ${meta.dot}`} />
+                  <span className="truncate">{meta.label}</span>
                   {hasCustom && (
-                    <span className="h-1.5 w-1.5 bg-[#80ff00]" title="Customized profile" />
+                    <span className="h-1.5 w-1.5 shrink-0 bg-[#80ff00]" title="Customized profile" />
                   )}
                 </button>
               );
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 rounded-[2px] rounded-tl-none border border-[#1a2619] bg-[#040704] px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center gap-2 rounded-[2px] rounded-t-none sm:rounded-tr-[2px] sm:rounded-tl-none border border-[#1a2619] bg-[#040704] px-3.5 py-2.5">
             <span className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#80ff00] mr-1">
               {dungeonMeta.label} Mechanics:
             </span>
@@ -452,7 +452,7 @@ export function MissionView({
         {/* Side-by-Side Mode Cards */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
           {/* Card A: Beast Farming */}
-          <div className="sharp-surface p-5 flex flex-col justify-between space-y-4">
+          <div className="sharp-surface p-4 sm:p-5 flex flex-col justify-between space-y-4">
             <ModePolicyHeaderAndControls
               dungeon={selectedDungeon}
               mode="beast_farm"
@@ -504,7 +504,7 @@ export function MissionView({
           </div>
 
           {/* Card B: Leveling Skip */}
-          <div className="sharp-surface p-5 flex flex-col justify-between space-y-4">
+          <div className="sharp-surface p-4 sm:p-5 flex flex-col justify-between space-y-4">
             <ModePolicyHeaderAndControls
               dungeon={selectedDungeon}
               mode="level_grind"
@@ -582,7 +582,7 @@ export function MissionView({
       </section>
 
       {/* 02 // Gas Protection, Limits & RPC */}
-      <section id="gas-protection" className="sharp-surface p-5 space-y-4 scroll-mt-20">
+      <section id="gas-protection" className="sharp-surface p-4 sm:p-5 space-y-4 scroll-mt-20">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-2.5">
             <span className="font-mono-num text-xs font-bold text-[#80ff00]">02</span>
@@ -734,7 +734,7 @@ export function MissionView({
               )}
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {GAS_PRESETS.map((gp) => {
                 const active = activeGasPreset?.id === gp.id;
                 return (
@@ -849,16 +849,16 @@ export function MissionView({
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto shrink-0">
             {isLiveMode && runnerRunning && (
-              <span className="font-mono-num text-[10px] font-semibold uppercase tracking-wider text-[#80ff00]">
+              <span className="font-mono-num text-[10px] font-semibold uppercase tracking-wider text-[#80ff00] text-center sm:text-left">
                 LIVE SYNCED
               </span>
             )}
-            <button type="button" onClick={onGoToArena} className={BTN_HIGHLIGHT}>
+            <button type="button" onClick={onGoToArena} className={`${BTN_HIGHLIGHT} w-full sm:w-auto`}>
               Open Live Arena
             </button>
-            <button type="button" onClick={onSaveSettings} className={BTN_PRIMARY}>
+            <button type="button" onClick={onSaveSettings} className={`${BTN_PRIMARY} w-full sm:w-auto`}>
               Save &amp; Apply Settings
             </button>
           </div>
@@ -868,11 +868,11 @@ export function MissionView({
       {/* Risk Profile Guide & Comparison Modal */}
       {showProfileGuide && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-sm"
           onClick={() => setShowProfileGuide(false)}
         >
           <div
-            className="sharp-surface w-full max-w-2xl p-5 sm:p-6 space-y-5"
+            className="sharp-surface w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4 border-b border-[#182218] pb-3.5">

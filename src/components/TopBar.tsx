@@ -135,19 +135,19 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#192618] bg-black/92 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 lg:px-8">
         {/* Left: Brand with larger Skull sprite + neon terminal label */}
         <button
           type="button"
           onClick={() => handleNav("home")}
-          className="flex items-center gap-3 text-left group shrink-0 cursor-pointer"
+          className="flex items-center gap-2 sm:gap-3 text-left group shrink-0 cursor-pointer"
         >
           <img
             src={icon.skull}
             alt="LS Grinder"
-            className="h-8 w-8 sm:h-9 sm:w-9 object-contain pixel-art brightness-125"
+            className="h-7 w-7 sm:h-9 sm:w-9 object-contain pixel-art brightness-125"
           />
-          <span className="font-mono-num text-base sm:text-lg font-bold tracking-tight text-[#80ff00] group-hover:text-[#a3ff47] transition-colors">
+          <span className="font-mono-num text-sm sm:text-lg font-bold tracking-tight whitespace-nowrap text-[#80ff00] group-hover:text-[#a3ff47] transition-colors">
             LS Grinder
           </span>
         </button>
@@ -189,22 +189,21 @@ export function TopBar({
         </nav>
 
         {/* Right: Sharp Controls */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          {/* Mock Data Toggle Switch */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {/* Mock Data Toggle Switch (desktop/tablet header; also available in mobile drawer) */}
           <button
             type="button"
             role="switch"
             aria-checked={useMockData}
             onClick={onToggleMockData}
             title="Switch between sample demo data and an empty workspace"
-            className={`inline-flex items-center gap-2 rounded-[2px] border px-2.5 py-1.5 font-mono-num text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`hidden sm:inline-flex items-center gap-2 rounded-[2px] border px-2.5 py-1.5 font-mono-num text-[11px] font-medium transition-colors cursor-pointer ${
               useMockData
                 ? "border-[#80ff00]/50 bg-[#80ff00]/10 text-[#80ff00]"
                 : "border-[#233321] bg-[#090e09] text-[#98a296] hover:border-[#80ff00]/50 hover:text-[#f4f7f3]"
             }`}
           >
-            <span className="hidden sm:inline">MOCK DATA</span>
-            <span className="sm:hidden">MOCK</span>
+            <span>MOCK DATA</span>
             <span
               className={`relative inline-flex h-3.5 w-6 items-center transition-colors ${
                 useMockData ? "bg-[#80ff00]" : "bg-[#1e2a1d]"
@@ -250,7 +249,7 @@ export function TopBar({
             </button>
 
             {gasPopoverOpen && (
-              <div className="sharp-surface absolute right-0 mt-2 w-72 sm:w-80 p-4 shadow-2xl z-50 space-y-3.5">
+              <div className="sharp-surface fixed inset-x-3 top-[68px] w-auto sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80 p-4 shadow-2xl z-50 space-y-3.5">
                 <div className="flex items-center justify-between gap-2 border-b border-[#182218] pb-2.5">
                   <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.14em] text-[#80ff00]">
                     STARKNET NETWORK GAS
@@ -389,7 +388,7 @@ export function TopBar({
           <button
             type="button"
             onClick={onOpenWalletModal}
-            className={`inline-flex items-center gap-2 rounded-[2px] px-3.5 py-1.5 font-mono-num text-xs font-bold tracking-wide transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-[2px] px-2.5 sm:px-3.5 py-1.5 font-mono-num text-[11px] sm:text-xs font-bold tracking-wide whitespace-nowrap transition-colors cursor-pointer ${
               wallet.connected
                 ? "border border-[#2b4228] bg-[#0b120b] text-[#f4f7f3] hover:border-[#80ff00] hover:text-[#80ff00]"
                 : "bg-[#80ff00] text-black hover:bg-[#9aff33]"
@@ -398,10 +397,14 @@ export function TopBar({
             {wallet.connected ? (
               <>
                 <span className="h-1.5 w-1.5 bg-[#80ff00]" />
-                <span>{shortAddr(wallet.signerAddress, 6, 4)}</span>
+                <span className="sm:hidden">{shortAddr(wallet.signerAddress, 4, 3)}</span>
+                <span className="hidden sm:inline">{shortAddr(wallet.signerAddress, 6, 4)}</span>
               </>
             ) : (
-              <span>CONNECT WALLET</span>
+              <>
+                <span className="sm:hidden">CONNECT</span>
+                <span className="hidden sm:inline">CONNECT WALLET</span>
+              </>
             )}
           </button>
 
@@ -409,9 +412,12 @@ export function TopBar({
           <button
             type="button"
             onClick={() => setMobileNavOpen((o) => !o)}
-            className="lg:hidden rounded-[2px] border border-[#233321] bg-[#0b110b] p-2 text-[#98a296] hover:border-[#80ff00]/50 hover:text-[#80ff00] cursor-pointer"
+            className="relative lg:hidden rounded-[2px] border border-[#233321] bg-[#0b110b] p-2 text-[#98a296] hover:border-[#80ff00]/50 hover:text-[#80ff00] cursor-pointer"
             aria-label="Toggle navigation menu"
           >
+            {walletHasAttention && !mobileNavOpen && (
+              <span className="absolute -top-0.5 -right-0.5 h-2 w-2 bg-amber-400" />
+            )}
             {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
         </div>
@@ -419,7 +425,7 @@ export function TopBar({
 
       {/* Mobile Dropdown Nav */}
       {mobileNavOpen && (
-        <div className="lg:hidden border-t border-[#182218] bg-[#040704] px-4 py-3">
+        <div className="lg:hidden border-t border-[#182218] bg-[#040704] px-3 sm:px-4 py-3 space-y-2.5">
           <div className="grid grid-cols-2 gap-2">
             {navItems.map((item) => {
               const active = activeTab === item.id;
@@ -449,6 +455,33 @@ export function TopBar({
                 </button>
               );
             })}
+          </div>
+
+          <div className="sm:hidden border-t border-[#182218] pt-2.5">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={useMockData}
+              onClick={onToggleMockData}
+              className={`flex w-full items-center justify-between rounded-[2px] border px-3 py-2 font-mono-num text-xs font-medium transition-colors cursor-pointer ${
+                useMockData
+                  ? "border-[#80ff00]/50 bg-[#80ff00]/10 text-[#80ff00]"
+                  : "border-[#1d2b1c] bg-black text-[#98a296] hover:border-[#80ff00]/50 hover:text-[#f4f7f3]"
+              }`}
+            >
+              <span>MOCK DATA</span>
+              <span
+                className={`relative inline-flex h-4 w-7 items-center transition-colors ${
+                  useMockData ? "bg-[#80ff00]" : "bg-[#1e2a1d]"
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 transform bg-black transition-transform ${
+                    useMockData ? "translate-x-3.5" : "translate-x-0.5"
+                  }`}
+                />
+              </span>
+            </button>
           </div>
         </div>
       )}

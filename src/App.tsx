@@ -1607,7 +1607,7 @@ export default function App() {
             }}
           />
         ) : (
-          <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
             {activeTab === "arena" && (() => {
               const activeKeys = new Set(seats.map((s) => gameKey(s)));
               const pendingCount = ownedGames.filter(
@@ -1766,7 +1766,7 @@ export default function App() {
       </main>
 
       <footer className="border-t border-[#162015] bg-[#030503]">
-        <div className="mx-auto flex max-w-[1440px] flex-col sm:flex-row items-center justify-between gap-2 px-4 py-4 sm:px-6 lg:px-8 font-mono-num text-[11px] text-[#6d776b]">
+        <div className="mx-auto flex max-w-[1440px] flex-col sm:flex-row items-center justify-between gap-2 px-4 py-4 sm:px-6 lg:px-8 text-center sm:text-left font-mono-num text-[11px] text-[#6d776b]">
           <span>LS Grinder · 100% client-side automation for Loot Survivor</span>
           <span>
             Built with gratitude on{" "}
@@ -1809,7 +1809,7 @@ export default function App() {
 
       {/* Floating Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-[2px] border border-[#80ff00]/55 bg-[#060906]/95 px-4 py-2.5 font-mono-num text-xs font-medium text-[#80ff00] shadow-2xl backdrop-blur-md">
+        <div className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:max-w-md z-50 rounded-[2px] border border-[#80ff00]/55 bg-[#060906]/95 px-4 py-2.5 font-mono-num text-xs font-medium text-[#80ff00] shadow-2xl backdrop-blur-md">
           {toast}
         </div>
       )}

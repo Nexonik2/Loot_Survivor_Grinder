@@ -18,6 +18,11 @@
 
 @layer base {
   html,
+  body {
+    overflow-x: clip;
+  }
+
+  html,
   body,
   #root {
     height: 100%;
@@ -191,6 +196,28 @@ input[type="range"].terminal-slider-muted::-moz-range-thumb {
 input[type="range"].terminal-slider-muted:hover::-moz-range-thumb,
 input[type="range"].terminal-slider-muted:focus-visible::-moz-range-thumb {
   background: #80ff00;
+}
+
+@media (pointer: coarse) {
+  input[type="range"].terminal-slider,
+  input[type="range"].terminal-slider-cyan,
+  input[type="range"].terminal-slider-muted {
+    height: 6px;
+  }
+
+  input[type="range"].terminal-slider::-webkit-slider-thumb,
+  input[type="range"].terminal-slider-cyan::-webkit-slider-thumb,
+  input[type="range"].terminal-slider-muted::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+  }
+
+  input[type="range"].terminal-slider::-moz-range-thumb,
+  input[type="range"].terminal-slider-cyan::-moz-range-thumb,
+  input[type="range"].terminal-slider-muted::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+  }
 }
 
 input[type="number"]::-webkit-inner-spin-button,
