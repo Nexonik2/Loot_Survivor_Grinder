@@ -431,6 +431,33 @@ export class LiveRunner {
       }
     }
 
+    const seenKeys = new Set<string>();
+    const uniqueKills = namedKills.filter((k) => {
+      const a = affixes(dungeon, k.beast);
+      const key = `${a.species}:${a.prefix}:${a.suffix}`;
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
+      return true;
+    });
+
+    let claimableKills = 0;
+    for (const k of uniqueKills) {
+      try {
+        const a = affixes(dungeon, k.beast);
+        const info = await checkBeastStatusWithRetry(
+          params.rpcUrl,
+          dungeon,
+          params.automationAddress,
+          a,
+          k.killBlock,
+          params.destinationAddress
+        );
+        if (info.claimable) claimableKills += 1;
+      } catch {
+        // Ignore transient RPC error during resume count initialization
+      }
+    }
+
     const game: Game = { id: rawId, seed: 0, packets, start, local, chain };
     const bagId = dungeon === "lootBag" ? bagOf(rawId) : undefined;
     const shortId = shortGameId(rawId);
@@ -448,7 +475,7 @@ export class LiveRunner {
       state,
       strkSpent: 0,
       namedKills,
-      claimableKills: 0,
+      claimableKills,
       claimedCount: 0,
       rejections: 0,
       status: state.beast ? "combat" : "active",

@@ -535,7 +535,10 @@ export function ArenaView({
   const isGasPaused = seats.some((s) => s.status === "gas_paused");
   const occupiedSeats = activeCount > 0 ? activeCount : pausedCount;
   const readyCount = seats.filter((s) => s.status === "target_reached").length;
-  const totalLiveClaimableKills = seats.reduce((acc, s) => acc + (s.claimableKills ?? 0), 0);
+  const totalLiveClaimableKills = seats.reduce(
+    (acc, s) => acc + (s.claimableKills ?? s.namedKills),
+    0
+  );
   const activeSeatsSpent = seats.reduce((acc, s) => acc + s.strkSpent, 0);
   const totalSessionSpent = sessionCompletedSpentStrk + activeSeatsSpent;
   const activeRawIds = new Set(seats.map((s) => gameKey(s)));
@@ -717,6 +720,7 @@ export function ArenaView({
             seat.mission === "level_grind" && seat.targetLevel
               ? Math.min(100, Math.round((seat.level / seat.targetLevel) * 100))
               : null;
+          const pendingCount = seat.claimableKills ?? seat.namedKills;
 
           return (
             <article
@@ -764,11 +768,13 @@ export function ArenaView({
                       {seat.gold}
                     </span>
                     <span
-                      className="inline-flex items-center gap-1 text-[#c7d1c5]"
-                      title="Named beasts slain"
+                      className={`inline-flex items-center gap-1 ${
+                        pendingCount > 0 ? "text-[#80ff00] font-semibold" : "text-[#c7d1c5]"
+                      }`}
+                      title={`${pendingCount} claimable beast${pendingCount === 1 ? "" : "s"} pending (${seat.namedKills} named slain)`}
                     >
-                      <img src={icon.skull} alt="Slain" className="h-3.5 w-3.5 pixel-art" />
-                      {seat.namedKills}
+                      <img src={icon.skull} alt="Claimable beasts" className="h-3.5 w-3.5 pixel-art" />
+                      {pendingCount}
                     </span>
                     <span className="text-[#7a8478]">{seat.strkSpent.toFixed(2)} STRK</span>
                   </div>
