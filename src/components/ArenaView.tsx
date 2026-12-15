@@ -1,13 +1,15 @@
-import { Pause, Play, Plus, RefreshCw, SlidersHorizontal, Square, X } from "lucide-react";
-import { useState } from "react";
+import { Minus, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Square, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { animatedBeastArt, beastArt, icon, lootArt } from "../lib/art";
 import { gameKey } from "../lib/contracts";
 import type {
   DungeonMode,
+  MissionType,
   OwnedGameToken,
   SeatState,
   StrategyConfig,
 } from "../types/agent";
+import { SetupChecklist } from "./SetupChecklist";
 import { DungeonBadge, MissionBadge, SeatStatusPill, TierBadge } from "./ui/Badges";
 import {
   BTN_DANGER,
@@ -101,6 +103,13 @@ interface ArenaViewProps {
   walletConnected?: boolean;
   walletDeployed?: boolean;
   strkBalance?: number;
+  dticketBalance?: number;
+  queuedDticketsCount?: number;
+  queuedDticketsMission?: MissionType;
+  queuedDticketsTargetLevel?: number;
+  burnerAddress?: string;
+  destinationReady?: boolean;
+  busyAction?: string | null;
   sessionCompleted?: number;
   sessionReturned?: number;
   sessionDied?: number;
@@ -119,6 +128,11 @@ interface ArenaViewProps {
   onRescanGames: () => void;
   onGoToMission: () => void;
   onGoToVault: () => void;
+  onOpenWalletModal?: () => void;
+  onDeployWallet?: () => void;
+  onAddDticketsToSchedule?: (count: number) => void;
+  onClearQueuedDtickets?: () => void;
+  onToggleQueuedDticketsMission?: () => void;
 }
 
 interface AutomationSchedulerProps {
@@ -132,6 +146,13 @@ interface AutomationSchedulerProps {
   walletConnected: boolean;
   walletDeployed: boolean;
   strkBalance: number;
+  dticketBalance: number;
+  queuedDticketsCount: number;
+  queuedDticketsMission?: MissionType;
+  queuedDticketsTargetLevel?: number;
+  burnerAddress: string;
+  destinationReady: boolean;
+  busyAction: string | null;
   onChangeParallelSeats: (seats: number) => void;
   onToggleGame: (key: string) => void;
   onToggleGameMission: (key: string) => void;
@@ -140,6 +161,11 @@ interface AutomationSchedulerProps {
   onStartLiveGrind?: () => void;
   onGoToMission: () => void;
   onGoToVault: () => void;
+  onOpenWalletModal?: () => void;
+  onDeployWallet?: () => void;
+  onAddDticketsToSchedule?: (count: number) => void;
+  onClearQueuedDtickets?: () => void;
+  onToggleQueuedDticketsMission?: () => void;
 }
 
 function AutomationScheduler({
@@ -153,6 +179,13 @@ function AutomationScheduler({
   walletConnected,
   walletDeployed,
   strkBalance,
+  dticketBalance,
+  queuedDticketsCount,
+  queuedDticketsMission,
+  queuedDticketsTargetLevel,
+  burnerAddress,
+  destinationReady,
+  busyAction,
   onChangeParallelSeats,
   onToggleGame,
   onToggleGameMission,
@@ -161,11 +194,30 @@ function AutomationScheduler({
   onStartLiveGrind,
   onGoToMission,
   onGoToVault,
+  onOpenWalletModal,
+  onDeployWallet,
+  onAddDticketsToSchedule,
+  onClearQueuedDtickets,
+  onToggleQueuedDticketsMission,
 }: AutomationSchedulerProps) {
   const [dungeonFilter, setDungeonFilter] = useState<DungeonMode | "all">("all");
+  const wholeDtickets = Math.floor(dticketBalance);
+  const availableDtickets = Math.max(0, wholeDtickets - queuedDticketsCount);
+  const [ticketAddCount, setTicketAddCount] = useState(() =>
+    Math.min(Math.max(1, availableDtickets), 4)
+  );
+  useEffect(() => {
+    setTicketAddCount((prev) => {
+      if (availableDtickets <= 0) return 1;
+      return Math.min(Math.max(1, prev), availableDtickets);
+    });
+  }, [availableDtickets]);
+  const clampTickets = (n: number) =>
+    Math.max(1, Math.min(Math.max(1, availableDtickets), Math.floor(n)));
   const activeKeys = new Set(seats.map((s) => gameKey(s)));
   const walletGames = ownedGames.filter((g) => !activeKeys.has(gameKey(g)));
   const scheduledGames = walletGames.filter((g) => g.selected);
+  const totalScheduledCount = scheduledGames.length + queuedDticketsCount;
 
   const lootCount = walletGames.filter((g) => g.dungeon === "lootBag").length;
   const abstractCount = walletGames.filter((g) => g.dungeon === "abstract").length;
@@ -198,23 +250,91 @@ function AutomationScheduler({
 
   const isFetchingGames = loadingChain || scanningGames;
 
-  let blockerMsg: string | null = null;
+  let blocker: { text: string; actionLabel?: string; onAction?: () => void } | null = null;
   if (isLiveMode) {
     if (!walletConnected) {
-      blockerMsg = "Connect your wallet on the Wallet tab first.";
+      blocker = {
+        text: "Connect your wallet to start automating.",
+        actionLabel: "Connect Wallet",
+        onAction: onOpenWalletModal ?? onGoToVault,
+      };
     } else if (loadingChain) {
-      blockerMsg = "Fetching wallet balances & games from Starknet...";
+      blocker = {
+        text: "Fetching wallet balances & games from Starknet...",
+      };
     } else if (!walletDeployed) {
-      blockerMsg = "Deposit STRK and deploy your Automation Wallet first.";
+      blocker =
+        strkBalance >= 0.25 && onDeployWallet
+          ? {
+              text: "Deploy your Automation Wallet to run games.",
+              actionLabel: busyAction === "deploy" ? "Deploying..." : "Deploy Now",
+              onAction: onDeployWallet,
+            }
+          : {
+              text: "Deposit STRK and deploy your Automation Wallet first.",
+              actionLabel: "Open Wallet",
+              onAction: onGoToVault,
+            };
     } else if (strkBalance < strategy.strkFloor) {
-      blockerMsg = `STRK balance (${strkBalance.toFixed(2)}) is below Safety Floor (${strategy.strkFloor} STRK).`;
-    } else if (scheduledGames.length === 0) {
-      blockerMsg = "Add at least 1 game from Wallet Games to build your schedule.";
+      blocker = {
+        text: `STRK balance (${strkBalance.toFixed(2)}) is below Safety Floor (${strategy.strkFloor} STRK).`,
+        actionLabel: "Open Wallet",
+        onAction: onGoToVault,
+      };
+    } else if (ownedGames.length === 0 && wholeDtickets === 0) {
+      blocker = {
+        text: "Send at least 1 unplayed game NFT or DTICKET to your automation wallet first.",
+        actionLabel: "Open Wallet",
+        onAction: onGoToVault,
+      };
+    } else if (totalScheduledCount === 0) {
+      if (ownedGames.length === 0 && availableDtickets > 0) {
+        const quickCount = Math.min(4, availableDtickets);
+        blocker = {
+          text: `Queue ${availableDtickets} DTICKET${availableDtickets > 1 ? "s" : ""} from Wallet Games to auto-mint and play Beast Mode runs.`,
+          actionLabel: onAddDticketsToSchedule ? `Queue ${quickCount}` : undefined,
+          onAction: onAddDticketsToSchedule
+            ? () => onAddDticketsToSchedule(quickCount)
+            : undefined,
+        };
+      } else {
+        blocker = {
+          text: "Add at least 1 game or DTICKET from Wallet Games to build your schedule.",
+          actionLabel: filteredUnscheduledCount > 0 ? "Add All" : undefined,
+          onAction:
+            filteredUnscheduledCount > 0
+              ? () => onSelectAllGames(true, effectiveFilter)
+              : undefined,
+        };
+      }
     }
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+    <div className="space-y-5">
+      {isLiveMode && seats.length === 0 && (
+        <SetupChecklist
+          context="grind"
+          walletConnected={walletConnected}
+          burnerDeployed={walletDeployed}
+          burnerAddress={burnerAddress}
+          strkBalance={strkBalance}
+          strkFloor={strategy.strkFloor}
+          dticketBalance={dticketBalance}
+          ownedGamesCount={ownedGames.length}
+          destinationReady={destinationReady}
+          loadingChain={loadingChain}
+          runnerRunning={runnerRunning}
+          busyAction={busyAction}
+          scanningGames={scanningGames}
+          onOpenWalletModal={onOpenWalletModal}
+          onDeployWallet={onDeployWallet}
+          onRescanGames={onRescanGames}
+          onGoToVault={onGoToVault}
+        />
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
       {/* 01: Anchored Wallet Games Inventory */}
       <section className="rounded-[2px] border border-[#182218] bg-[#050805] lg:col-span-5 p-4 sm:p-5 flex flex-col justify-between space-y-4">
         <div className="space-y-4">
@@ -253,6 +373,87 @@ function AutomationScheduler({
               </button>
             </div>
           </div>
+
+          {wholeDtickets > 0 && onAddDticketsToSchedule && (
+            <div className="rounded-[2px] border border-amber-400/35 bg-[#0b0a05] p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <img
+                    src={icon.dungeonTicket}
+                    alt="Dungeon Ticket"
+                    className="h-5 w-5 shrink-0 object-contain pixel-art"
+                  />
+                  <span className="font-mono-num text-[11px] font-bold uppercase tracking-wider text-amber-300 truncate">
+                    DUNGEON TICKETS
+                  </span>
+                </div>
+                <span className="rounded-[2px] border border-amber-400/45 bg-amber-400/12 px-2 py-0.5 font-mono-num text-[10px] font-bold text-amber-300 shrink-0">
+                  {availableDtickets > 0 ? `${availableDtickets} AVAILABLE` : "ALL QUEUED"}
+                </span>
+              </div>
+
+              {availableDtickets > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-stretch rounded-[2px] border border-[#2a3320] bg-black">
+                    <button
+                      type="button"
+                      onClick={() => setTicketAddCount((c) => clampTickets(c - 1))}
+                      disabled={ticketAddCount <= 1}
+                      aria-label="Decrease tickets to queue"
+                      className="inline-flex w-7 shrink-0 items-center justify-center border-r border-[#1f2618] text-[#8a9488] hover:bg-[#111409] hover:text-amber-300 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={availableDtickets}
+                      step={1}
+                      value={ticketAddCount}
+                      aria-label="Number of DTICKETs to queue"
+                      onChange={(e) => {
+                        const parsed = Number(e.target.value);
+                        if (!Number.isNaN(parsed)) setTicketAddCount(clampTickets(parsed));
+                      }}
+                      className="w-12 bg-transparent px-1.5 py-1 text-center font-mono-num text-base sm:text-xs font-bold text-[#f4f7f3] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setTicketAddCount((c) => clampTickets(c + 1))}
+                      disabled={ticketAddCount >= availableDtickets}
+                      aria-label="Increase tickets to queue"
+                      className="inline-flex w-7 shrink-0 items-center justify-center border-l border-[#1f2618] text-[#8a9488] hover:bg-[#111409] hover:text-amber-300 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                    {availableDtickets > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setTicketAddCount(availableDtickets)}
+                        disabled={ticketAddCount === availableDtickets}
+                        className="border-l border-[#1f2618] px-2 font-mono-num text-[10px] font-bold uppercase text-amber-300 hover:bg-[#151307] disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        MAX
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onAddDticketsToSchedule(ticketAddCount)}
+                    className={`${BTN_SM_HIGHLIGHT} flex-1 sm:flex-none inline-flex items-center justify-center gap-1`}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Queue {ticketAddCount}</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="font-mono-num text-[10px] text-[#8a9488]">
+                Auto-mints Beast Mode runs in batches of 10 on Start (~49% less gas)
+              </div>
+            </div>
+          )}
 
           {walletGames.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -296,7 +497,7 @@ function AutomationScheduler({
                 <div className="text-xs text-[#98a296]">
                   {ownedGames.length === 0
                     ? "No unplayed games held in your automation wallet yet."
-                    : "All owned games are currently running in Arena seats."}
+                    : "All owned games are currently running."}
                 </div>
                 {ownedGames.length === 0 && (
                   <button type="button" onClick={onGoToVault} className={BTN_SM_SECONDARY}>
@@ -380,14 +581,17 @@ function AutomationScheduler({
                 Automation Schedule
               </h2>
               <span className="rounded-[2px] border border-[#80ff00]/45 bg-[#80ff00]/12 px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-[#80ff00]">
-                {scheduledGames.length}
+                {totalScheduledCount}
               </span>
             </div>
 
-            {scheduledGames.length > 0 && (
+            {totalScheduledCount > 0 && (
               <button
                 type="button"
-                onClick={() => onSelectAllGames(false)}
+                onClick={() => {
+                  onSelectAllGames(false);
+                  onClearQueuedDtickets?.();
+                }}
                 className={BTN_SM_SECONDARY}
               >
                 Clear
@@ -395,14 +599,66 @@ function AutomationScheduler({
             )}
           </div>
 
-          {scheduledGames.length === 0 ? (
+          {totalScheduledCount === 0 ? (
             <div className="rounded-[2px] border border-dashed border-[#243622] bg-black py-10 px-4 text-center">
               <p className="text-xs text-[#8a9488]">
-                Click <span className="font-mono-num text-[#80ff00]">+</span> on any game in Wallet Games to queue it here and choose its mode.
+                Click <span className="font-mono-num text-[#80ff00]">+</span> on any game or queue DTICKETs in Wallet Games to choose its mode.
               </p>
             </div>
           ) : (
             <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+              {queuedDticketsCount > 0 && (() => {
+                const effMission = queuedDticketsMission ?? strategy.mission;
+                const effLevel = queuedDticketsTargetLevel ?? strategy.targetLevel;
+                return (
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 rounded-[2px] border border-amber-400/50 bg-[#120f05] px-3 sm:px-3.5 py-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <img
+                        src={icon.dungeonTicket}
+                        alt="Dungeon Ticket"
+                        className="h-5 w-5 shrink-0 object-contain pixel-art"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-display text-sm font-semibold text-[#f4f7f3] truncate">
+                            {queuedDticketsCount}× Dungeon Ticket{queuedDticketsCount > 1 ? "s" : ""}
+                          </span>
+                          <span className="rounded-[2px] border border-amber-400/45 bg-amber-400/12 px-1.5 py-0.5 font-mono-num text-[9px] font-bold uppercase text-amber-300 shrink-0">
+                            AUTO-MINT · BEAST MODE
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 ml-auto">
+                      {onToggleQueuedDticketsMission && (
+                        <button
+                          type="button"
+                          title="Toggle mode between Beast Farming and Leveling Skip"
+                          onClick={onToggleQueuedDticketsMission}
+                          className={`rounded-[2px] border px-2.5 py-1 font-mono-num text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                            effMission === "level_grind"
+                              ? "border-sky-400/55 bg-sky-400/12 text-sky-300 hover:border-sky-400"
+                              : "border-[#80ff00]/50 bg-[#80ff00]/10 text-[#80ff00] hover:border-[#80ff00]"
+                          }`}
+                        >
+                          {effMission === "level_grind" ? `LV.${effLevel} SKIP` : "BEAST FARM"}
+                        </button>
+                      )}
+                      {onClearQueuedDtickets && (
+                        <button
+                          type="button"
+                          onClick={onClearQueuedDtickets}
+                          title="Remove queued tickets from schedule"
+                          aria-label="Remove queued tickets from schedule"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[#243622] bg-black text-[#8a9488] hover:border-[#ff4d4d]/60 hover:text-[#ff7070] transition-colors cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
               {scheduledGames.map((game) => {
                 const k = gameKey(game);
                 const effMission = game.missionOverride ?? strategy.mission;
@@ -483,15 +739,25 @@ function AutomationScheduler({
 
         {/* Footer Actions (+ Blocker notice only if blocked) */}
         <div className="space-y-3 border-t border-[#182218] pt-4">
-          {blockerMsg && (
+          {blocker && (
             <div
-              className={`rounded-[2px] border px-3 py-2 font-mono-num text-[11px] ${
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-[2px] border px-3 py-2 font-mono-num text-[11px] ${
                 loadingChain
                   ? "border-[#243822] bg-[#070e07] text-[#80ff00] animate-pulse"
                   : "border-amber-400/35 bg-amber-400/8 text-amber-200"
               }`}
             >
-              {blockerMsg}
+              <span>{blocker.text}</span>
+              {blocker.actionLabel && blocker.onAction && (
+                <button
+                  type="button"
+                  onClick={blocker.onAction}
+                  disabled={Boolean(busyAction)}
+                  className={BTN_SM_HIGHLIGHT}
+                >
+                  {blocker.actionLabel}
+                </button>
+              )}
             </div>
           )}
 
@@ -505,24 +771,27 @@ function AutomationScheduler({
               <span>Strategy Profiles</span>
             </button>
 
-            <button
+              <button
               type="button"
               onClick={onStartLiveGrind}
               disabled={
                 isLiveMode &&
-                (loadingChain || !walletConnected || !walletDeployed || scheduledGames.length === 0)
+                (loadingChain || !walletConnected || !walletDeployed || totalScheduledCount === 0)
               }
               className={`${BTN_PRIMARY} w-full sm:w-auto shrink-0 disabled:opacity-40 disabled:cursor-not-allowed`}
             >
               {isLiveMode
                 ? runnerRunning
                   ? "Apply Schedule"
-                  : "Start Automation"
+                  : queuedDticketsCount > 0
+                    ? `Mint ${queuedDticketsCount} & Start`
+                    : "Start Automation"
                 : "Apply Schedule"}
             </button>
           </div>
         </div>
       </section>
+      </div>
     </div>
   );
 }
@@ -541,6 +810,13 @@ export function ArenaView({
   walletConnected = false,
   walletDeployed = false,
   strkBalance = 0,
+  dticketBalance = 0,
+  queuedDticketsCount = 0,
+  queuedDticketsMission,
+  queuedDticketsTargetLevel,
+  burnerAddress = "",
+  destinationReady = false,
+  busyAction = null,
   sessionCompleted = 0,
   sessionReturned = 0,
   sessionDied = 0,
@@ -559,6 +835,11 @@ export function ArenaView({
   onRescanGames,
   onGoToMission,
   onGoToVault,
+  onOpenWalletModal,
+  onDeployWallet,
+  onAddDticketsToSchedule,
+  onClearQueuedDtickets,
+  onToggleQueuedDticketsMission,
 }: ArenaViewProps) {
   const [showQueueWhileRunning, setShowQueueWhileRunning] = useState(false);
   const activeCount = seats.filter((s) => s.status === "active" || s.status === "combat").length;
@@ -582,26 +863,64 @@ export function ArenaView({
 
   if (seats.length === 0) {
     return (
-      <AutomationScheduler
-        ownedGames={ownedGames}
-        seats={seats}
-        strategy={strategy}
-        scanningGames={scanningGames}
-        loadingChain={loadingChain}
-        isLiveMode={isLiveMode}
-        runnerRunning={runnerRunning}
-        walletConnected={walletConnected}
-        walletDeployed={walletDeployed}
-        strkBalance={strkBalance}
-        onChangeParallelSeats={onChangeParallelSeats}
-        onToggleGame={onToggleGame}
-        onToggleGameMission={onToggleGameMission}
-        onSelectAllGames={onSelectAllGames}
-        onRescanGames={onRescanGames}
-        onStartLiveGrind={onStartLiveGrind}
-        onGoToMission={onGoToMission}
-        onGoToVault={onGoToVault}
-      />
+      <div className="space-y-5">
+        {isLiveMode && runnerRunning && (
+          <div className="sharp-surface border-[#80ff00]/45 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <RefreshCw className="h-4 w-4 text-[#80ff00] animate-spin shrink-0" />
+              <div className="min-w-0">
+                <div className="font-mono-num text-[10px] font-bold uppercase tracking-[0.16em] text-[#80ff00]">
+                  PREPARING LIVE RUNS
+                </div>
+                <div className="text-xs text-[#f4f7f3] truncate mt-0.5">
+                  {liveStatus || "Minting & initializing queued games..."}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onStopAll}
+              className={`${BTN_DANGER} w-full sm:w-auto shrink-0`}
+            >
+              <Square className="h-3 w-3 fill-current" />
+              <span>Stop</span>
+            </button>
+          </div>
+        )}
+
+        <AutomationScheduler
+          ownedGames={ownedGames}
+          seats={seats}
+          strategy={strategy}
+          scanningGames={scanningGames}
+          loadingChain={loadingChain}
+          isLiveMode={isLiveMode}
+          runnerRunning={runnerRunning}
+          walletConnected={walletConnected}
+          walletDeployed={walletDeployed}
+          strkBalance={strkBalance}
+          dticketBalance={dticketBalance}
+          queuedDticketsCount={queuedDticketsCount}
+          queuedDticketsMission={queuedDticketsMission}
+          queuedDticketsTargetLevel={queuedDticketsTargetLevel}
+          burnerAddress={burnerAddress}
+          destinationReady={destinationReady}
+          busyAction={busyAction}
+          onChangeParallelSeats={onChangeParallelSeats}
+          onToggleGame={onToggleGame}
+          onToggleGameMission={onToggleGameMission}
+          onSelectAllGames={onSelectAllGames}
+          onRescanGames={onRescanGames}
+          onStartLiveGrind={onStartLiveGrind}
+          onGoToMission={onGoToMission}
+          onGoToVault={onGoToVault}
+          onOpenWalletModal={onOpenWalletModal}
+          onDeployWallet={onDeployWallet}
+          onAddDticketsToSchedule={onAddDticketsToSchedule}
+          onClearQueuedDtickets={onClearQueuedDtickets}
+          onToggleQueuedDticketsMission={onToggleQueuedDticketsMission}
+        />
+      </div>
     );
   }
 
@@ -987,7 +1306,7 @@ export function ArenaView({
               AUTOMATION SCHEDULE
             </span>
             <span className="font-mono-num text-xs text-[#98a296]">
-              {pendingScheduledCount} QUEUED · {availableUnscheduledCount} AVAILABLE IN WALLET · {strategy.parallelSeats}/8 SEATS
+              {pendingScheduledCount + queuedDticketsCount} QUEUED · {availableUnscheduledCount} AVAILABLE IN WALLET · {strategy.parallelSeats}/8 SEATS
             </span>
           </div>
           <button
@@ -1011,6 +1330,13 @@ export function ArenaView({
             walletConnected={walletConnected}
             walletDeployed={walletDeployed}
             strkBalance={strkBalance}
+            dticketBalance={dticketBalance}
+            queuedDticketsCount={queuedDticketsCount}
+            queuedDticketsMission={queuedDticketsMission}
+            queuedDticketsTargetLevel={queuedDticketsTargetLevel}
+            burnerAddress={burnerAddress}
+            destinationReady={destinationReady}
+            busyAction={busyAction}
             onChangeParallelSeats={onChangeParallelSeats}
             onToggleGame={onToggleGame}
             onToggleGameMission={onToggleGameMission}
@@ -1019,6 +1345,11 @@ export function ArenaView({
             onStartLiveGrind={onStartLiveGrind}
             onGoToMission={onGoToMission}
             onGoToVault={onGoToVault}
+            onOpenWalletModal={onOpenWalletModal}
+            onDeployWallet={onDeployWallet}
+            onAddDticketsToSchedule={onAddDticketsToSchedule}
+            onClearQueuedDtickets={onClearQueuedDtickets}
+            onToggleQueuedDticketsMission={onToggleQueuedDticketsMission}
           />
         )}
       </div>

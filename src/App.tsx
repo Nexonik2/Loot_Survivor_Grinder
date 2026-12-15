@@ -26,10 +26,12 @@ import {
   classifyGasStatus,
   deployAutomationAccount,
   fetchAllHeldGameTokenIds,
+  fetchDticketBalance,
   fetchHeldBeastTokenIds,
   fetchLiveGas,
   fetchStrkBalance,
   isAccountDeployed,
+  redeemDtickets,
   resolveLootSurvivorGameAccount,
   returnGameNfts,
   scanOwnedGameNfts,
@@ -49,6 +51,7 @@ import {
   scanOutstandingBeastClaims,
 } from "./lib/settlement";
 import type {
+  QueuedDticketBatch,
   QueuedMissionGame,
   RunnerWorkerCommand,
   RunnerWorkerEvent,
@@ -116,6 +119,11 @@ export default function App() {
   const [liveRunnerRunning, setLiveRunnerRunning] = useState(false);
   const [liveRunnerPaused, setLiveRunnerPaused] = useState(false);
   const [liveStatusLine, setLiveStatusLine] = useState<string | null>(null);
+  const [queuedDtickets, setQueuedDtickets] = useState<{
+    count: number;
+    missionOverride?: MissionType;
+    targetLevelOverride?: number;
+  }>({ count: 0 });
   const [liveSessionStats, setLiveSessionStats] = useState({
     scheduledTotal: 0,
     completed: 0,
@@ -180,11 +188,16 @@ export default function App() {
   const refreshLiveChainState = useCallback(
     async (session: StoredAutomationSession, rpcUrl: string) => {
       try {
-        const [deployed, strkRes, beastIds, allGameIds, scannedGames, destCheck] = await Promise.all([
+        const [deployed, strkRes, dticketRes, beastIds, allGameIds, scannedGames, destCheck] = await Promise.all([
           isAccountDeployed(rpcUrl, session.automationAddress).catch(() => false),
           fetchStrkBalance(rpcUrl, session.automationAddress).catch(() => ({
             wei: 0n,
             strk: 0,
+          })),
+          fetchDticketBalance(rpcUrl, session.automationAddress).catch(() => ({
+            wei: 0n,
+            tokens: 0,
+            whole: 0,
           })),
           fetchHeldBeastTokenIds(rpcUrl, session.automationAddress).catch(() => [] as bigint[]),
           fetchAllHeldGameTokenIds(rpcUrl, session.automationAddress).catch(() => null),
@@ -241,6 +254,7 @@ export default function App() {
           burnerAddress: session.automationAddress,
           burnerDeployed: deployed,
           strkBalance: strkRes.strk,
+          dticketBalance: dticketRes.tokens,
         }));
 
         if (nextStatus !== session.destinationStatus || nextDest !== session.destinationAddress) {
@@ -334,6 +348,7 @@ export default function App() {
           burnerAddress: session.automationAddress,
           burnerDeployed: false,
           strkBalance: 0,
+          dticketBalance: 0,
           wakeLockEnabled: false,
           backupExported: false,
         });
@@ -445,6 +460,11 @@ export default function App() {
             prev.map((b) => (b.status === "held" ? { ...b, status: "swept" } : b))
           );
           showToast(`Auto-swept ${msg.count} beasts to your Loot Survivor account`);
+          break;
+        case "dticketsRedeemed":
+          showToast(
+            `Minted ${msg.count} Beast Mode game${msg.count > 1 ? "s" : ""} from DTICKETs (tx ${msg.txHash.slice(0, 10)}...)`
+          );
           break;
         case "runComplete":
           setLiveRuns((prev) => [
@@ -619,6 +639,7 @@ export default function App() {
     setUseMockData((prev) => {
       const next = !prev;
       setInspectedSeat(null);
+      setQueuedDtickets({ count: 0 });
       showToast(
         next
           ? "Mock Data enabled: showing simulated runs, seats, and beasts"
@@ -630,7 +651,11 @@ export default function App() {
     });
   };
 
-  const applyNewSession = async (session: StoredAutomationSession, welcomeMsg: string) => {
+  const applyNewSession = async (
+    session: StoredAutomationSession,
+    welcomeMsg: string,
+    precheckedDeployed?: boolean
+  ) => {
     setChainHydrated(false);
     setHistoryHydrated(false);
     await saveSession(session);
@@ -644,12 +669,16 @@ export default function App() {
       destinationAddress: session.destinationAddress,
       destinationStatus: session.destinationStatus,
       burnerAddress: session.automationAddress,
-      burnerDeployed: false,
+      burnerDeployed: precheckedDeployed ?? false,
       strkBalance: 0,
+      dticketBalance: 0,
       wakeLockEnabled: false,
       backupExported: false,
     });
     setWalletModalOpen(false);
+    if (precheckedDeployed === false) {
+      setActiveTab("vault");
+    }
     showToast(welcomeMsg);
     const hist = await loadHistory(session.automationAddress).catch(() => null);
     setLiveRuns(hist?.runs ?? []);
@@ -667,10 +696,10 @@ export default function App() {
     try {
       const derived = await connectEvmAndDerive(picked.provider, picked.name);
       setWalletModalBusy("Resolving your Loot Survivor Game Account...");
-      const resolved = await resolveLootSurvivorGameAccount(
-        strategy.customRpcUrl,
-        derived.signerAddress
-      );
+      const [resolved, deployed] = await Promise.all([
+        resolveLootSurvivorGameAccount(strategy.customRpcUrl, derived.signerAddress),
+        isAccountDeployed(strategy.customRpcUrl, derived.automationAddress).catch(() => false),
+      ]);
       const session: StoredAutomationSession = {
         ...derived,
         destinationAddress: resolved?.address ?? "",
@@ -680,7 +709,8 @@ export default function App() {
         session,
         resolved
           ? "Connected EVM wallet & auto-verified your Loot Survivor Game Account"
-          : "Connected EVM wallet & derived automation address (verify destination on Wallet tab)"
+          : "Connected EVM wallet & derived automation address (verify destination on Wallet tab)",
+        deployed
       );
     } catch (err) {
       setWalletModalError(extractErrorMessage(err, "Failed to connect EVM wallet."));
@@ -694,16 +724,20 @@ export default function App() {
     setWalletModalBusy("Connecting Starknet wallet...");
     try {
       const created = await connectStarknetAndCreate(walletId);
-      const verified = await verifyDestinationAddress(
-        strategy.customRpcUrl,
-        created.destinationAddress
-      );
+      const [verified, deployed] = await Promise.all([
+        verifyDestinationAddress(strategy.customRpcUrl, created.destinationAddress),
+        isAccountDeployed(strategy.customRpcUrl, created.automationAddress).catch(() => false),
+      ]);
       const session: StoredAutomationSession = {
         ...created,
         destinationAddress: verified.normalized ?? created.destinationAddress,
         destinationStatus: verified.status,
       };
-      await applyNewSession(session, `Connected ${created.signerProvider} & created automation wallet`);
+      await applyNewSession(
+        session,
+        `Connected ${created.signerProvider} & created automation wallet`,
+        deployed
+      );
     } catch (err) {
       setWalletModalError(
         extractErrorMessage(err, "Failed to connect Starknet wallet.")
@@ -718,7 +752,15 @@ export default function App() {
     setWalletModalBusy("Decrypting backup...");
     try {
       const session = await decryptSessionBackup(jsonText, passphrase);
-      await applyNewSession(session, "Restored automation wallet from encrypted backup");
+      const deployed = await isAccountDeployed(
+        strategy.customRpcUrl,
+        session.automationAddress
+      ).catch(() => false);
+      await applyNewSession(
+        session,
+        "Restored automation wallet from encrypted backup",
+        deployed
+      );
     } catch (err) {
       setWalletModalError(err instanceof Error ? err.message : "Failed to restore backup.");
     } finally {
@@ -749,6 +791,7 @@ export default function App() {
     setLiveAllHeldGameIds([]);
     setLiveHeldBeastCount(0);
     setPendingClaims([]);
+    setQueuedDtickets({ count: 0 });
     setChainHydrated(false);
     setHistoryHydrated(true);
     showToast("Disconnected & cleared browser automation session");
@@ -1094,11 +1137,61 @@ export default function App() {
         storedSession.destinationAddress
       );
       showToast(
-        `Withdrew ${res.strkSent.toFixed(2)} STRK, ${res.beasts} beasts, ${res.games} games (${res.txHash.slice(0, 10)}...)`
+        `Withdrew ${res.strkSent.toFixed(2)} STRK, ${
+          res.dticketsSent > 0 ? `${res.dticketsSent.toFixed(2)} DTICKET, ` : ""
+        }${res.beasts} beasts, ${res.games} games (${res.txHash.slice(0, 10)}...)`
       );
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
       showToast(extractErrorMessage(err, "Withdraw All failed."));
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleRedeemDtickets = async (count: number) => {
+    const requested = Math.floor(count);
+    if (requested < 1) return;
+    if (useMockData) {
+      const n = Math.min(requested, Math.floor(mockWallet.dticketBalance));
+      if (n <= 0) return;
+      setMockWallet((w) => ({
+        ...w,
+        dticketBalance: Math.max(0, +(w.dticketBalance - n).toFixed(4)),
+      }));
+      setMockOwnedGames((prev) => {
+        const base = Math.max(200000, ...prev.map((g) => g.tokenId)) + 1;
+        const minted: OwnedGameToken[] = Array.from({ length: n }, (_, i) => ({
+          tokenId: base + i,
+          dungeon: "beastMode",
+          currentLevel: 1,
+          moves: 0,
+          selected: true,
+          previewGear: ["40 Starting Gold", "12 Rolled Stats"],
+          estimatedValueNote: "Beast Mode",
+        }));
+        return [...minted, ...prev];
+      });
+      showToast(
+        `Preview: Redeemed ${n} DTICKET${n > 1 ? "s" : ""} into Beast Mode game${n > 1 ? "s" : ""}`
+      );
+      return;
+    }
+    if (!storedSession) return;
+    setVaultBusy("redeem_dtickets");
+    try {
+      const res = await redeemDtickets(
+        strategy.customRpcUrl,
+        storedSession.privateKey,
+        storedSession.automationAddress,
+        requested
+      );
+      showToast(
+        `Redeemed ${res.count} DTICKET${res.count > 1 ? "s" : ""} into Beast Mode game${res.count > 1 ? "s" : ""} (tx ${res.txHash.slice(0, 10)}...)`
+      );
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Failed to redeem DTICKETs."));
     } finally {
       setVaultBusy(null);
     }
@@ -1182,13 +1275,70 @@ export default function App() {
     );
   };
 
+  const handleAddDticketsToSchedule = (addCount: number) => {
+    const maxWhole = Math.floor(wallet.dticketBalance);
+    if (maxWhole <= 0 || addCount < 1) return;
+    setQueuedDtickets((prev) => ({
+      ...prev,
+      count: Math.min(maxWhole, prev.count + Math.floor(addCount)),
+    }));
+  };
+
+  const handleClearQueuedDtickets = () => {
+    setQueuedDtickets({ count: 0 });
+  };
+
+  const handleToggleQueuedDticketsMission = () => {
+    setQueuedDtickets((prev) => {
+      const currentMission = prev.missionOverride ?? strategy.mission;
+      const nextMission: MissionType =
+        currentMission === "beast_farm" ? "level_grind" : "beast_farm";
+      return {
+        ...prev,
+        missionOverride: nextMission,
+        targetLevelOverride:
+          nextMission === "level_grind"
+            ? (prev.targetLevelOverride ?? strategy.targetLevel)
+            : undefined,
+      };
+    });
+  };
+
   const handleStartLiveGrind = () => {
     if (useMockData) {
+      const mockTicketCount = Math.min(
+        queuedDtickets.count,
+        Math.floor(mockWallet.dticketBalance)
+      );
+      if (mockTicketCount > 0) {
+        setMockWallet((w) => ({
+          ...w,
+          dticketBalance: Math.max(0, +(w.dticketBalance - mockTicketCount).toFixed(4)),
+        }));
+        setMockOwnedGames((prev) => {
+          const base = Math.max(200000, ...prev.map((g) => g.tokenId)) + 1;
+          const minted: OwnedGameToken[] = Array.from({ length: mockTicketCount }, (_, i) => ({
+            tokenId: base + i,
+            dungeon: "beastMode",
+            currentLevel: 1,
+            moves: 0,
+            selected: true,
+            missionOverride: queuedDtickets.missionOverride,
+            targetLevelOverride: queuedDtickets.targetLevelOverride,
+            previewGear: ["40 Starting Gold", "12 Rolled Stats"],
+            estimatedValueNote: "Beast Mode",
+          }));
+          return [...minted, ...prev];
+        });
+        setQueuedDtickets({ count: 0 });
+      }
       setActiveTab("arena");
       showToast(
-        strategy.mission === "level_grind"
-          ? `Switched mission to Level ${strategy.targetLevel} cap`
-          : "Applied Beast Farming configuration"
+        mockTicketCount > 0
+          ? `Preview: Auto-minted ${mockTicketCount} Beast Mode game${mockTicketCount > 1 ? "s" : ""} from DTICKETs`
+          : strategy.mission === "level_grind"
+            ? `Switched mission to Level ${strategy.targetLevel} cap`
+            : "Applied Beast Farming configuration"
       );
       return;
     }
@@ -1216,11 +1366,23 @@ export default function App() {
         mission: g.missionOverride ?? strategy.mission,
         targetLevel: g.targetLevelOverride ?? strategy.targetLevel,
       }));
-    if (queue.length === 0) {
-      setActiveTab("mission");
-      showToast("Select at least 1 unplayed owned game NFT first.");
+    const ticketCount = Math.min(
+      queuedDtickets.count,
+      Math.floor(liveWallet.dticketBalance)
+    );
+    if (queue.length + ticketCount === 0) {
+      setActiveTab("arena");
+      showToast("Select at least 1 game or queue DTICKETs first.");
       return;
     }
+    const pendingDtickets: QueuedDticketBatch | undefined =
+      ticketCount > 0
+        ? {
+            count: ticketCount,
+            mission: queuedDtickets.missionOverride ?? strategy.mission,
+            targetLevel: queuedDtickets.targetLevelOverride ?? strategy.targetLevel,
+          }
+        : undefined;
     const destValid =
       liveWallet.destinationStatus === "registry_verified" ||
       liveWallet.destinationStatus === "deployed_manual";
@@ -1235,7 +1397,7 @@ export default function App() {
     const wasRunning = liveRunnerRunning;
     if (!wasRunning) {
       setLiveSessionStats({
-        scheduledTotal: queue.length,
+        scheduledTotal: queue.length + ticketCount,
         completed: 0,
         returned: 0,
         died: 0,
@@ -1248,17 +1410,19 @@ export default function App() {
       setLiveSessionStats((prev) => ({
         ...prev,
         scheduledTotal: Math.max(
-          prev.scheduledTotal,
-          prev.completed + liveSeats.length + newPendingCount
+          prev.scheduledTotal + ticketCount,
+          prev.completed + liveSeats.length + newPendingCount + ticketCount
         ),
       }));
     }
     setLiveRunnerRunning(true);
     setLiveRunnerPaused(false);
     setLiveStatusLine(
-      wasRunning
-        ? `Applying live config & updated queue (${queue.length} selected)...`
-        : `Starting ${queue.length} owned game(s)...`
+      ticketCount > 0
+        ? `Minting ${ticketCount} Beast Mode game${ticketCount > 1 ? "s" : ""} from DTICKETs...`
+        : wasRunning
+          ? `Applying live config & updated queue (${queue.length} selected)...`
+          : `Starting ${queue.length} owned game(s)...`
     );
     const cmd: RunnerWorkerCommand = {
       type: "start",
@@ -1269,13 +1433,19 @@ export default function App() {
       destinationValid: destValid,
       strategy,
       queue,
+      pendingDtickets,
     };
     workerRef.current.postMessage(cmd);
+    if (ticketCount > 0) {
+      setQueuedDtickets({ count: 0 });
+    }
     setActiveTab("arena");
     showToast(
-      wasRunning
-        ? `Applied live config & updated queue (${queue.length} selected)`
-        : `Started live grind for ${queue.length} owned game(s)`
+      ticketCount > 0
+        ? `Minting ${ticketCount} Beast Mode game${ticketCount > 1 ? "s" : ""} from DTICKETs & starting grind`
+        : wasRunning
+          ? `Applied live config & updated queue (${queue.length} selected)`
+          : `Started live grind for ${queue.length} owned game(s)`
     );
   };
 
@@ -1613,11 +1783,18 @@ export default function App() {
               const pendingCount = ownedGames.filter(
                 (g) => g.selected && !activeKeys.has(gameKey(g))
               ).length;
+              const effectiveQueuedTickets = Math.min(
+                queuedDtickets.count,
+                Math.floor(wallet.dticketBalance)
+              );
               const sessionTotal = useMockData
-                ? seats.length + pendingCount
+                ? seats.length + pendingCount + effectiveQueuedTickets
                 : Math.max(
                     liveSessionStats.scheduledTotal,
-                    liveSessionStats.completed + seats.length + pendingCount
+                    liveSessionStats.completed +
+                      seats.length +
+                      pendingCount +
+                      effectiveQueuedTickets
                   );
               return (
               <ArenaView
@@ -1634,6 +1811,16 @@ export default function App() {
                 walletConnected={wallet.connected}
                 walletDeployed={wallet.burnerDeployed}
                 strkBalance={wallet.strkBalance}
+                dticketBalance={wallet.dticketBalance}
+                queuedDticketsCount={effectiveQueuedTickets}
+                queuedDticketsMission={queuedDtickets.missionOverride}
+                queuedDticketsTargetLevel={queuedDtickets.targetLevelOverride}
+                burnerAddress={wallet.burnerAddress}
+                destinationReady={
+                  wallet.destinationStatus === "registry_verified" ||
+                  wallet.destinationStatus === "deployed_manual"
+                }
+                busyAction={vaultBusy}
                 sessionCompleted={useMockData ? 0 : liveSessionStats.completed}
                 sessionReturned={useMockData ? 0 : liveSessionStats.returned}
                 sessionDied={useMockData ? 0 : liveSessionStats.died}
@@ -1674,6 +1861,14 @@ export default function App() {
                 onRescanGames={handleRescanGames}
                 onGoToMission={() => setActiveTab("mission")}
                 onGoToVault={() => setActiveTab("vault")}
+                onOpenWalletModal={() => {
+                  setWalletModalError(null);
+                  setWalletModalOpen(true);
+                }}
+                onDeployWallet={handleDeployWallet}
+                onAddDticketsToSchedule={handleAddDticketsToSchedule}
+                onClearQueuedDtickets={handleClearQueuedDtickets}
+                onToggleQueuedDticketsMission={handleToggleQueuedDticketsMission}
               />
               );
             })()}
@@ -1708,6 +1903,8 @@ export default function App() {
                 survivingReturns={survivingReturns}
                 busyAction={vaultBusy}
                 loadingChain={isInitialChainLoading}
+                runnerRunning={!useMockData && liveRunnerRunning}
+                scanningGames={scanningGames}
                 pendingClaimsCount={
                   useMockData
                     ? 0
@@ -1733,6 +1930,9 @@ export default function App() {
                 onScanOutstandingClaims={handleScanOutstandingClaims}
                 onClaimAllOutstanding={handleClaimAllOutstanding}
                 onGoToBeasts={() => setActiveTab("beasts")}
+                onRescanGames={handleRescanGames}
+                onGoToGrind={() => setActiveTab("arena")}
+                onRedeemDtickets={handleRedeemDtickets}
               />
             )}
 

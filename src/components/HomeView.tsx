@@ -61,10 +61,10 @@ export function HomeView({
   }[] = [
     {
       tab: "arena",
-      name: "Live Arena",
-      summary: "Track up to 8 active runs side by side with live HP, odds, and level progress.",
+      name: "Grind",
+      summary: "Select games from your wallet, launch up to 8 parallel runs, and track live HP, odds, and progress.",
       meta: activeSeatsCount > 0 ? `${activeSeatsCount} LIVE RUNS` : "NO LIVE RUNS",
-      cta: "Open Arena",
+      cta: "Open Grind",
     },
     {
       tab: "mission",
@@ -170,7 +170,7 @@ export function HomeView({
                 onClick={() => onNavigate("arena")}
                 className={`${BTN_SECONDARY} w-full sm:w-auto`}
               >
-                Open Live Arena
+                Go to Grind
               </button>
             </div>
           </div>
@@ -354,9 +354,9 @@ export function HomeView({
               {
                 step: "03",
                 title: "Start grinding",
-                desc: 'Pick "Beast Farming" or "Leveling Skip", press Start, and keep the tab open.',
-                action: "Configure Strategy",
-                onClick: () => onNavigate("mission"),
+                desc: 'Select your games, pick "Beast Farming" or "Leveling Skip", press Start, and keep the tab open.',
+                action: "Go to Grind",
+                onClick: () => onNavigate("arena"),
               },
             ].map((item) => (
               <div

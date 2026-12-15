@@ -42,7 +42,7 @@ export const STATS = [
 ] as const;
 
 export type Action =
-  | { type: "explore" }
+  | { type: "explore"; tillDamage?: number; tillGold?: boolean }
   | { type: "attack"; tillHealth?: number; spareBeast?: 0 | 1 | 2 }
   | { type: "flee"; tillHealth?: number }
   | { type: "upgrade"; stat: (typeof STATS)[number]; amount: number }
@@ -95,7 +95,7 @@ export function decodeBag(packed: bigint): Item[] {
 function word(a: Action): number {
   switch (a.type) {
     case "explore":
-      return 1;
+      return 1 | ((a.tillDamage ?? 0) << 4) | (Number(a.tillGold ?? false) << 15);
     case "attack":
       return 2 | ((a.tillHealth ?? 0) << 4) | ((a.spareBeast ?? 0) << 14);
     case "flee":

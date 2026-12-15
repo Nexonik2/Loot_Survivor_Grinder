@@ -2,6 +2,8 @@ import { Check, ChevronDown, ChevronUp, Copy, Heart, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DEV_TIP_ADDRESS, gameKey } from "../lib/contracts";
 import type { OwnedGameToken, SurvivingRunToken, WalletProfile } from "../types/agent";
+import { DticketRedeemCard } from "./DticketRedeemCard";
+import { SetupChecklist } from "./SetupChecklist";
 import { DungeonBadge, shortAddr } from "./ui/Badges";
 import {
   BTN_CYAN,
@@ -25,6 +27,8 @@ interface VaultViewProps {
   survivingReturns: SurvivingRunToken[];
   busyAction: string | null;
   loadingChain?: boolean;
+  runnerRunning?: boolean;
+  scanningGames?: boolean;
   pendingClaimsCount?: number;
   pendingClaimsGamesCount?: number;
   scanningClaims?: boolean;
@@ -43,6 +47,9 @@ interface VaultViewProps {
   onScanOutstandingClaims?: () => void;
   onClaimAllOutstanding?: () => void;
   onGoToBeasts?: () => void;
+  onRescanGames?: () => void;
+  onGoToGrind?: () => void;
+  onRedeemDtickets?: (count: number) => void;
 }
 
 export function VaultView({
@@ -56,6 +63,8 @@ export function VaultView({
   survivingReturns,
   busyAction,
   loadingChain = false,
+  runnerRunning = false,
+  scanningGames = false,
   pendingClaimsCount = 0,
   pendingClaimsGamesCount = 0,
   scanningClaims = false,
@@ -74,6 +83,9 @@ export function VaultView({
   onScanOutstandingClaims,
   onClaimAllOutstanding,
   onGoToBeasts,
+  onRescanGames,
+  onGoToGrind,
+  onRedeemDtickets,
 }: VaultViewProps) {
   const [copied, setCopied] = useState(false);
   const [withdrawConfirm, setWithdrawConfirm] = useState(false);
@@ -157,6 +169,28 @@ export function VaultView({
 
   return (
     <div className="space-y-6">
+      {!useMockData && (
+        <SetupChecklist
+          context="vault"
+          walletConnected={wallet.connected}
+          burnerDeployed={wallet.burnerDeployed}
+          burnerAddress={wallet.burnerAddress}
+          strkBalance={wallet.strkBalance}
+          strkFloor={strkFloor}
+          dticketBalance={wallet.dticketBalance}
+          ownedGamesCount={ownedGames.length}
+          destinationReady={destReady}
+          loadingChain={loadingChain}
+          runnerRunning={runnerRunning}
+          busyAction={busyAction}
+          scanningGames={scanningGames}
+          onOpenWalletModal={onOpenWalletModal}
+          onDeployWallet={onDeployWallet}
+          onRescanGames={onRescanGames}
+          onGoToGrind={onGoToGrind}
+        />
+      )}
+
       {/* Architecture Banner */}
       <div className="sharp-surface p-4 sm:p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -250,7 +284,7 @@ export function VaultView({
 
           <div className="space-y-2.5">
             <div className="font-mono-num text-[10px] uppercase tracking-wider text-[#7a8478]">
-              SEND STRK &amp; GAME NFTS TO THIS AUTOMATION ADDRESS
+              SEND STRK, DTICKETS &amp; GAME NFTS TO THIS AUTOMATION ADDRESS
             </div>
             {wallet.connected ? (
               <>
@@ -343,6 +377,15 @@ export function VaultView({
                 </button>
               </div>
             </div>
+          )}
+
+          {wallet.connected && wallet.dticketBalance > 0 && onRedeemDtickets && (
+            <DticketRedeemCard
+              dticketBalance={wallet.dticketBalance}
+              burnerDeployed={wallet.burnerDeployed}
+              busyAction={busyAction}
+              onRedeem={onRedeemDtickets}
+            />
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -512,7 +555,7 @@ export function VaultView({
           {/* Emergency Withdraw All */}
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 rounded-[2px] border border-[#ff4d4d]/35 bg-[#120606] px-4 py-3">
             <span className="text-xs text-[#e2c2c2]">
-              Done grinding? Sweep every remaining STRK token, beast, and game NFT back to your destination account.
+              Done grinding? Sweep every remaining STRK, DTICKET, beast, and game NFT back to your destination account.
             </span>
             {!withdrawConfirm ? (
               <button

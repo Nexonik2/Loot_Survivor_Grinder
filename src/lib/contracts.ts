@@ -5,6 +5,8 @@ export const OZ_ACCOUNT_CLASS =
   "0x061dac032f228abef9c6626f995015233097ae253a7f72d68552db02f2971b8f";
 export const STRK =
   "0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d";
+export const DTICKET =
+  "0x0452810188c4cb3aebd63711a3b445755bc0d6c4f27b923fdd99b1a118858136";
 export const GAME_CORE =
   "0x03cafe867e9f5dc7ccf73471b98c1d6d6d54804744cef9626accd217b6ad1dd2";
 export const BEAST_NFT =
@@ -20,6 +22,8 @@ export const DEV_TIP_ADDRESS =
 
 export const SYNTHETIC = 5n << 244n;
 export const ONE_STRK = 10n ** 18n;
+export const ONE_DTICKET = 10n ** 18n;
+export const MAX_REDEEM_PER_TX = 10;
 export const SETTLE_MAX_PACKETS = 120;
 export const SETTLE_CHUNK = 80;
 export const SETTLE_FINALITY_BLOCKS = 11;

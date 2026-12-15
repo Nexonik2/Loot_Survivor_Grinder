@@ -214,7 +214,7 @@ function ModePolicyHeaderAndControls({
           title={
             isDefault
               ? "Currently the default mode for newly added games"
-              : "Use this mode by default when adding new games in Live Arena"
+              : "Use this mode by default when adding new games in Grind"
           }
           className={`shrink-0 rounded-[2px] border px-2 py-0.5 font-mono-num text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
             isDefault
@@ -400,7 +400,7 @@ export function MissionView({
             </h2>
           </div>
           <p className="mt-1 text-xs text-[#98a296]">
-            Pick a dungeon below to configure independent risk profiles for Beast Farming and Leveling Skip. You can mix both modes side by side in Live Arena.
+            Pick a dungeon below to configure independent risk profiles for Beast Farming and Leveling Skip. You can mix both modes side by side in Grind.
           </p>
         </div>
 
@@ -856,7 +856,7 @@ export function MissionView({
               </span>
             )}
             <button type="button" onClick={onGoToArena} className={`${BTN_HIGHLIGHT} w-full sm:w-auto`}>
-              Open Live Arena
+              Go to Grind
             </button>
             <button type="button" onClick={onSaveSettings} className={`${BTN_PRIMARY} w-full sm:w-auto`}>
               Save &amp; Apply Settings

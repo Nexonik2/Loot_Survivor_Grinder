@@ -9,6 +9,7 @@ import {
   BEAST_NFT,
   DEFAULT_RPC_URL,
   DEV_TIP_ADDRESS,
+  DTICKET,
   DUNGEONS,
   dungeonOf,
   formatStrkNumber,
@@ -16,7 +17,9 @@ import {
   hex,
   LS_SESSION_ACCOUNT_CLASS,
   LS_SESSION_ACCOUNT_SALT,
+  MAX_REDEEM_PER_TX,
   normalizeStarknetAddress,
+  ONE_DTICKET,
   ONE_STRK,
   OZ_ACCOUNT_CLASS,
   PG_EVM_REGISTRY,
@@ -26,6 +29,7 @@ import {
 } from "./contracts";
 
 const ACTION_COMMITTED = hash.getSelectorFromName("ActionCommitted");
+const TRANSFER_EVENT = hash.getSelectorFromName("Transfer");
 const MAX_NFTS_PER_TX = 40;
 const INCLUSION_TIMEOUT_MS = 180_000;
 const POLL_MS = 3_000;
@@ -44,17 +48,24 @@ export function createAccount(
   return new Account({ provider, address, signer: privateKey });
 }
 
-export async function waitForInclusion(
+interface ReceiptEvent {
+  from_address?: string;
+  keys?: string[];
+  data?: string[];
+}
+
+export async function waitForInclusionWithEvents(
   rpcUrl: string,
   txHash: string,
   timeoutMs = INCLUSION_TIMEOUT_MS
-): Promise<void> {
+): Promise<{ events: ReceiptEvent[] }> {
   const provider = createProvider(rpcUrl);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const receipt = await provider.getTransactionReceipt(txHash).catch(() => undefined);
     if (receipt?.isSuccess() && "block_hash" in receipt.value && receipt.value.block_hash) {
-      return;
+      const val = receipt.value as unknown as { events?: ReceiptEvent[] };
+      return { events: val.events ?? [] };
     }
     if (receipt && (receipt.isReverted() || receipt.isError())) {
       throw new Error(`Transaction ${txHash} reverted on Starknet.`);
@@ -62,6 +73,14 @@ export async function waitForInclusion(
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
   throw new Error(`Transaction ${txHash} timed out waiting for block inclusion.`);
+}
+
+export async function waitForInclusion(
+  rpcUrl: string,
+  txHash: string,
+  timeoutMs = INCLUSION_TIMEOUT_MS
+): Promise<void> {
+  await waitForInclusionWithEvents(rpcUrl, txHash, timeoutMs);
 }
 
 export async function isAccountDeployed(
@@ -244,6 +263,25 @@ export async function fetchStrkBalance(
   });
   const wei = BigInt(low) + (BigInt(high) << 128n);
   return { wei, strk: formatStrkNumber(wei) };
+}
+
+export async function fetchDticketBalance(
+  rpcUrl: string,
+  address: string
+): Promise<{ wei: bigint; tokens: number; whole: number }> {
+  const norm = normalizeStarknetAddress(address);
+  if (!norm) return { wei: 0n, tokens: 0, whole: 0 };
+  const [low, high] = await createProvider(rpcUrl).callContract({
+    contractAddress: DTICKET,
+    entrypoint: "balance_of",
+    calldata: [norm],
+  });
+  const wei = BigInt(low) + (BigInt(high) << 128n);
+  return {
+    wei,
+    tokens: formatStrkNumber(wei),
+    whole: Number(wei / ONE_DTICKET),
+  };
 }
 
 export async function fetchHeldBeastTokenIds(
@@ -491,12 +529,12 @@ async function assertValidDestination(rpcUrl: string, destination: string): Prom
   return norm;
 }
 
-async function executeAndWait(
+async function executeAndWaitWithReceipt(
   rpcUrl: string,
   address: string,
   privateKey: string,
   calls: Call[]
-): Promise<string> {
+): Promise<{ txHash: string; events: ReceiptEvent[] }> {
   if (!(await isAccountDeployed(rpcUrl, address))) {
     throw new Error("Automation wallet must be deployed on Mainnet before sending transactions.");
   }
@@ -504,8 +542,50 @@ async function executeAndWait(
   const account = new Account({ provider, address, signer: privateKey });
   const nonce = await provider.getNonceForAddress(address);
   const { transaction_hash } = await account.execute(calls, { tip: 0n, nonce });
-  await waitForInclusion(rpcUrl, transaction_hash);
-  return transaction_hash;
+  const { events } = await waitForInclusionWithEvents(rpcUrl, transaction_hash);
+  return { txHash: transaction_hash, events };
+}
+
+async function executeAndWait(
+  rpcUrl: string,
+  address: string,
+  privateKey: string,
+  calls: Call[]
+): Promise<string> {
+  const { txHash } = await executeAndWaitWithReceipt(rpcUrl, address, privateKey, calls);
+  return txHash;
+}
+
+function extractMintedGameIdsFromEvents(
+  events: ReceiptEvent[] | undefined,
+  owner: string
+): string[] {
+  if (!events || events.length === 0) return [];
+  const coreBig = BigInt(GAME_CORE);
+  const ownerBig = BigInt(owner);
+  const transferBig = BigInt(TRANSFER_EVENT);
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  for (const ev of events) {
+    if (!ev.from_address || !ev.keys || ev.keys.length < 4) continue;
+    try {
+      if (BigInt(ev.from_address) !== coreBig) continue;
+      if (BigInt(ev.keys[0]) !== transferBig) continue;
+      if (BigInt(ev.keys[1]) !== 0n) continue;
+      if (BigInt(ev.keys[2]) !== ownerBig) continue;
+      const low = BigInt(ev.keys[3]);
+      const high = BigInt(ev.keys[4] ?? "0x0");
+      const rawId = "0x" + (low + (high << 128n)).toString(16).padStart(64, "0");
+      if (!seen.has(rawId)) {
+        seen.add(rawId);
+        out.push(rawId);
+      }
+    } catch {
+      // Ignore malformed event keys
+    }
+  }
+  return out;
 }
 
 export async function sweepAllBeasts(
@@ -553,12 +633,119 @@ export async function returnGameNfts(
   return { count: validIds.length, txHash: lastTxHash };
 }
 
+export async function redeemDtickets(
+  rpcUrl: string,
+  privateKey: string,
+  owner: string,
+  count: number,
+  onProgress?: (msg: string) => void
+): Promise<{ count: number; rawIds: string[]; txHash: string }> {
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error("Enter a valid ticket count (at least 1).");
+  }
+  if (!(await isAccountDeployed(rpcUrl, owner))) {
+    throw new Error("Automation wallet must be deployed on Mainnet before redeeming tickets.");
+  }
+
+  const provider = createProvider(rpcUrl);
+  const beastMode = DUNGEONS.beastMode.address;
+  const [closedRes, costRes, bal, beforeList] = await Promise.all([
+    provider
+      .callContract({
+        contractAddress: beastMode,
+        entrypoint: "is_closed",
+        calldata: [],
+      })
+      .catch(() => ["0x0"]),
+    provider
+      .callContract({
+        contractAddress: beastMode,
+        entrypoint: "cost_to_play",
+        calldata: [],
+      })
+      .catch(() => [hex(ONE_DTICKET)]),
+    fetchDticketBalance(rpcUrl, owner),
+    fetchAllHeldGameTokenIds(rpcUrl, owner),
+  ]);
+
+  if (BigInt(closedRes[0] ?? 0) !== 0n) {
+    throw new Error("Beast Mode dungeon is currently closed.");
+  }
+
+  const unitCost = BigInt(costRes[0] ?? ONE_DTICKET);
+  const totalCost = unitCost * BigInt(count);
+  if (bal.wei < totalCost) {
+    throw new Error("Insufficient DTICKET balance in automation wallet.");
+  }
+
+  const beforeIds = new Set(beforeList);
+  const mintedIds: string[] = [];
+  const mintedSeen = new Set<string>();
+  const totalBatches = Math.ceil(count / MAX_REDEEM_PER_TX);
+  let remaining = count;
+  let batchNum = 0;
+  let lastTxHash = "";
+  while (remaining > 0) {
+    batchNum += 1;
+    const chunkCount = Math.min(remaining, MAX_REDEEM_PER_TX);
+    onProgress?.(
+      totalBatches > 1
+        ? `Minting ${chunkCount} Beast Mode game${chunkCount > 1 ? "s" : ""} from DTICKETs (batch ${batchNum}/${totalBatches})...`
+        : `Minting ${chunkCount} Beast Mode game${chunkCount > 1 ? "s" : ""} from DTICKETs...`
+    );
+    const recipients = Array<string>(chunkCount).fill(owner);
+    const calls: Call[] = [
+      {
+        contractAddress: DTICKET,
+        entrypoint: "approve",
+        calldata: [beastMode, ...u256(unitCost * BigInt(chunkCount))],
+      },
+      {
+        contractAddress: beastMode,
+        entrypoint: "new_game_batch",
+        calldata: [hex(BigInt(chunkCount)), ...recipients, "0x0"],
+      },
+    ];
+    const execRes = await executeAndWaitWithReceipt(rpcUrl, owner, privateKey, calls);
+    lastTxHash = execRes.txHash;
+    for (const id of extractMintedGameIdsFromEvents(execRes.events, owner)) {
+      if (!mintedSeen.has(id)) {
+        mintedSeen.add(id);
+        mintedIds.push(id);
+      }
+    }
+    remaining -= chunkCount;
+  }
+
+  // Fallback to balance diff only if receipt event parsing missed any IDs
+  if (mintedIds.length < count) {
+    for (let attempt = 0; attempt < 2 && mintedIds.length < count; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 1500));
+      const afterList = await fetchAllHeldGameTokenIds(rpcUrl, owner).catch(() => []);
+      for (const id of afterList) {
+        if (!beforeIds.has(id) && !mintedSeen.has(id)) {
+          mintedSeen.add(id);
+          mintedIds.push(id);
+        }
+      }
+    }
+  }
+
+  return { count, rawIds: mintedIds, txHash: lastTxHash };
+}
+
 export async function withdrawAllAssets(
   rpcUrl: string,
   privateKey: string,
   owner: string,
   destination: string
-): Promise<{ beasts: number; games: number; strkSent: number; txHash: string }> {
+): Promise<{
+  beasts: number;
+  games: number;
+  strkSent: number;
+  dticketsSent: number;
+  txHash: string;
+}> {
   const dest = await assertValidDestination(rpcUrl, destination);
   if (!(await isAccountDeployed(rpcUrl, owner))) {
     throw new Error(
@@ -569,10 +756,11 @@ export async function withdrawAllAssets(
   const provider = createProvider(rpcUrl);
   const account = new Account({ provider, address: owner, signer: privateKey });
 
-  // Always read fresh on-chain ERC-721 enumerable holdings so no beast or game NFT is missed.
-  const [beastIds, gameIds] = await Promise.all([
+  // Always read fresh on-chain ERC-721 enumerable holdings and DTICKET balance so nothing is missed.
+  const [beastIds, gameIds, dticketRes] = await Promise.all([
     fetchHeldBeastTokenIds(rpcUrl, owner),
     fetchAllHeldGameTokenIds(rpcUrl, owner),
+    fetchDticketBalance(rpcUrl, owner).catch(() => ({ wei: 0n, tokens: 0, whole: 0 })),
   ]);
 
   const nftCalls: Call[] = [
@@ -598,11 +786,23 @@ export async function withdrawAllAssets(
     lastTxHash = transaction_hash;
   }
 
+  const dticketCalls: Call[] =
+    dticketRes.wei > 0n
+      ? [
+          {
+            contractAddress: DTICKET,
+            entrypoint: "transfer",
+            calldata: [dest, ...u256(dticketRes.wei)],
+          },
+        ]
+      : [];
+
   const strkRes = await fetchStrkBalance(rpcUrl, owner);
 
   // Estimate fee with a placeholder STRK transfer so we leave enough STRK for gas.
   const estimateCalls: Call[] = [
     ...nftCalls,
+    ...dticketCalls,
     {
       contractAddress: STRK,
       entrypoint: "transfer",
@@ -615,6 +815,7 @@ export async function withdrawAllAssets(
 
   const finalCalls: Call[] = [
     ...nftCalls,
+    ...dticketCalls,
     ...(sendableWei > 0n
       ? [
           {
@@ -632,6 +833,7 @@ export async function withdrawAllAssets(
         beasts: beastIds.length,
         games: gameIds.length,
         strkSent: 0,
+        dticketsSent: 0,
         txHash: lastTxHash,
       };
     }
@@ -646,6 +848,7 @@ export async function withdrawAllAssets(
     beasts: beastIds.length,
     games: gameIds.length,
     strkSent: formatStrkNumber(sendableWei),
+    dticketsSent: dticketRes.tokens,
     txHash: transaction_hash,
   };
 }

@@ -23,6 +23,7 @@ export const INITIAL_WALLET: WalletProfile = {
   burnerAddress: "0x07c3e91b40d2a8f615b9c3e072a4f81d6c530b9e24a1f708c3d65e19a4b8demo",
   burnerDeployed: true,
   strkBalance: 50.32,
+  dticketBalance: 12,
   wakeLockEnabled: true,
   backupExported: false,
 };
@@ -37,6 +38,7 @@ export const EMPTY_WALLET: WalletProfile = {
   burnerAddress: "",
   burnerDeployed: false,
   strkBalance: 0,
+  dticketBalance: 0,
   wakeLockEnabled: false,
   backupExported: false,
 };

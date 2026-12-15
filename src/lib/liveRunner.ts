@@ -48,6 +48,7 @@ import {
   fetchHeldBeastTokenIds,
   fetchLiveGas,
   fetchStrkBalance,
+  redeemDtickets,
   returnGameNfts,
   sweepAllBeasts,
 } from "./starknetClient";
@@ -65,6 +66,12 @@ export interface QueuedMissionGame {
   targetLevel: number;
 }
 
+export interface QueuedDticketBatch {
+  count: number;
+  mission: MissionType;
+  targetLevel: number;
+}
+
 export interface LiveRunnerStartParams {
   rpcUrl: string;
   automationAddress: string;
@@ -73,6 +80,7 @@ export interface LiveRunnerStartParams {
   destinationValid: boolean;
   strategy: StrategyConfig;
   queue: QueuedMissionGame[];
+  pendingDtickets?: QueuedDticketBatch;
 }
 
 export type RunnerWorkerEvent =
@@ -82,6 +90,7 @@ export type RunnerWorkerEvent =
   | { type: "runComplete"; run: RunRecord; finishedRawId: string }
   | { type: "beastCaptured"; beasts: BeastRecord[] }
   | { type: "beastsSwept"; count: number; txHash: string }
+  | { type: "dticketsRedeemed"; count: number; txHash: string }
   | { type: "survivingReady"; token: SurvivingRunToken }
   | {
       type: "survivingReturned";
@@ -299,6 +308,7 @@ export class LiveRunner {
   private pendingReturns: SeatRuntime[] = [];
   private pendingSettlements: PendingSettlement[] = [];
   private queue: QueuedMissionGame[] = [];
+  private pendingDtickets: QueuedDticketBatch[] = [];
   private claimCache = new Map<string, { info: BeastStatusInfo; fetchedAt: number }>();
   private rpcErrorStreak = 0;
 
@@ -323,10 +333,17 @@ export class LiveRunner {
       }
       const activeIds = new Set(this.seats.map((s) => s.rawId));
       this.queue = params.queue.filter((item) => !activeIds.has(item.rawId));
+      if (params.pendingDtickets && params.pendingDtickets.count > 0) {
+        this.pendingDtickets.push(params.pendingDtickets);
+      }
       this.emitSeats();
       this.emit({
         type: "status",
-        text: `Applied updated live config & queue (${this.queue.length} pending)`,
+        text: `Applied updated live config & queue (${this.queue.length} pending${
+          this.pendingDtickets.length > 0
+            ? `, ${this.pendingDtickets.reduce((s, d) => s + d.count, 0)} DTICKET to mint`
+            : ""
+        })`,
       });
       return;
     }
@@ -334,6 +351,10 @@ export class LiveRunner {
     this.params = params;
     this.strategy = params.strategy;
     this.queue = [...params.queue];
+    this.pendingDtickets =
+      params.pendingDtickets && params.pendingDtickets.count > 0
+        ? [params.pendingDtickets]
+        : [];
     this.seats = [];
     this.finishedList = [];
     this.pendingReturns = [];
@@ -491,6 +512,21 @@ export class LiveRunner {
       lastEncounterMaxHp: state.beast?.health ?? 0,
       lastTxHash: "",
     };
+  }
+
+  private async openSeatWithRetry(entry: QueuedMissionGame, seatIndex: number): Promise<SeatRuntime> {
+    const delays = [1500, 2500, 4000];
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        return await this.openSeat(entry, seatIndex);
+      } catch (err) {
+        lastErr = err;
+        if (this.stopRequested || attempt >= delays.length) break;
+        await this.sleepInterruptible(delays[attempt]);
+      }
+    }
+    throw lastErr;
   }
 
   private async markCollectable(rt: SeatRuntime): Promise<void> {
@@ -993,6 +1029,100 @@ export class LiveRunner {
         // 1b. Settle any ended runs whose 11-block Starknet finality has passed
         await this.processPendingSettlements(false);
 
+        // 1c. Batch-mint any queued DTICKETs upfront (chunks of up to 10/tx for lowest gas)
+        if (this.pendingDtickets.length > 0 && !this.stopRequested) {
+          let gasBlocked = false;
+          try {
+            const gas = await fetchLiveGas(
+              params.rpcUrl,
+              strategy.maxL2Gfri,
+              strategy.maxL1DataGfri
+            );
+            this.emit({ type: "gas", gas });
+            if (gas.status === "spike") {
+              gasBlocked = true;
+              this.emit({
+                type: "status",
+                text: `Gas spike (L2 ${gas.l2Gfri.toFixed(1)}/${strategy.maxL2Gfri} · L1 ${gas.l1DataGfri.toFixed(1)}/${strategy.maxL1DataGfri} gfri) - waiting to mint DTICKETs`,
+              });
+            }
+          } catch {
+            // Proceed if transient gas read fails
+          }
+
+          if (gasBlocked) {
+            await this.sleepInterruptible(GAS_SPIKE_WAIT_MS);
+            continue;
+          }
+
+          const { strk } = await fetchStrkBalance(
+            params.rpcUrl,
+            params.automationAddress
+          ).catch(() => ({ strk: 0, wei: 0n }));
+
+          if (strk < strategy.strkFloor) {
+            if (this.seats.length === 0 && this.queue.length === 0) {
+              stopReason = `STRK balance (${strk.toFixed(2)}) is below safety floor (${strategy.strkFloor} STRK)`;
+              break;
+            }
+            this.emit({
+              type: "status",
+              text: `STRK floor reached (${strk.toFixed(2)} < ${strategy.strkFloor}): skipping DTICKET mint`,
+            });
+            this.pendingDtickets = [];
+          } else {
+            let abortForError = false;
+            while (!this.stopRequested && !this.paused && this.pendingDtickets.length > 0) {
+              const batch = this.pendingDtickets.shift()!;
+              try {
+                this.emit({
+                  type: "status",
+                  text: `Minting ${batch.count} Beast Mode game${batch.count > 1 ? "s" : ""} from DTICKETs...`,
+                });
+                const res = await redeemDtickets(
+                  params.rpcUrl,
+                  params.privateKey,
+                  params.automationAddress,
+                  batch.count,
+                  (text) => this.emit({ type: "status", text })
+                );
+                if (res.rawIds.length === 0) {
+                  this.emit({
+                    type: "status",
+                    text: "Minted DTICKETs confirmed, but could not locate minted game IDs on RPC — rescan Wallet Games",
+                  });
+                } else {
+                  for (const rawId of res.rawIds) {
+                    this.queue.push({
+                      rawId,
+                      mission: batch.mission,
+                      targetLevel: batch.targetLevel,
+                    });
+                  }
+                }
+                this.emit({
+                  type: "dticketsRedeemed",
+                  count: res.count,
+                  txHash: res.txHash,
+                });
+                this.emit({ type: "balanceRefresh" });
+              } catch (err) {
+                const msg = decodeRevertReason(err);
+                this.emit({
+                  type: "status",
+                  text: `DTICKET mint failed: ${msg}`,
+                });
+                if (this.seats.length === 0 && this.queue.length === 0) {
+                  stopReason = `DTICKET mint failed: ${msg}`;
+                  abortForError = true;
+                  break;
+                }
+              }
+            }
+            if (abortForError) break;
+          }
+        }
+
         // 2. Fill empty seats up to parallelSeats (strictly owned queue + STRK floor check)
         const targetSeats = Math.max(1, Math.min(8, strategy.parallelSeats));
         if (this.queue.length > 0 && this.seats.length < targetSeats) {
@@ -1021,7 +1151,7 @@ export class LiveRunner {
                   type: "status",
                   text: `Opening game #${shortGameId(rawId)} (${entry.mission === "level_grind" ? `Lv.${entry.targetLevel} Skip` : "Beast Farm"}) into Seat ${idx}...`,
                 });
-                const rt = await this.openSeat(entry, idx);
+                const rt = await this.openSeatWithRetry(entry, idx);
                 usedSeatIndexes.delete(idx);
 
                 if (rt.state.over) {
@@ -1055,7 +1185,7 @@ export class LiveRunner {
         }
 
         if (this.seats.length === 0) {
-          if (this.queue.length === 0) {
+          if (this.queue.length === 0 && this.pendingDtickets.length === 0) {
             if (this.pendingSettlements.length > 0 && !this.stopRequested) {
               await this.processPendingSettlements(true);
             }

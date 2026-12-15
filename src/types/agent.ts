@@ -249,6 +249,7 @@ export interface WalletProfile {
   burnerAddress: string;
   burnerDeployed: boolean;
   strkBalance: number;
+  dticketBalance: number;
   wakeLockEnabled: boolean;
   backupExported: boolean;
 }

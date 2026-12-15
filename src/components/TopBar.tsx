@@ -110,7 +110,7 @@ export function TopBar({
     { id: "home", label: "Overview" },
     {
       id: "arena",
-      label: "Live Arena",
+      label: "Grind",
       count: activeSeatsCount > 0 ? `${activeSeatsCount}` : undefined,
     },
     { id: "mission", label: "Strategy" },

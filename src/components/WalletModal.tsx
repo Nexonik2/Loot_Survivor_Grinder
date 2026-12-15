@@ -6,13 +6,7 @@ import {
   type DiscoveredEvmWallet,
 } from "../lib/walletAuth";
 import type { WalletProfile } from "../types/agent";
-import {
-  BTN_PRIMARY,
-  BTN_SM_DANGER,
-  BTN_SM_HIGHLIGHT,
-  BTN_SM_SECONDARY,
-  INPUT_SHARP,
-} from "./ui/styles";
+import { BTN_PRIMARY, BTN_SM_DANGER, BTN_SM_HIGHLIGHT, BTN_SM_SECONDARY, INPUT_SHARP } from "./ui/styles";
 
 interface WalletModalProps {
   open: boolean;
@@ -238,10 +232,18 @@ export function WalletModal({
               >
                 Disconnect &amp; Clear Session
               </button>
-              <button type="button" onClick={onOpenWalletTab} className={`${BTN_SM_HIGHLIGHT} w-full sm:w-auto`}>
-                Open Wallet Tab
+              <button
+                type="button"
+                onClick={onOpenWalletTab}
+                className={`${wallet.burnerDeployed ? BTN_SM_HIGHLIGHT : BTN_PRIMARY} w-full sm:w-auto`}
+              >
+                {wallet.burnerDeployed ? "Open Wallet Tab" : "Continue Setup in Wallet"}
               </button>
-              <button type="button" onClick={onClose} className={`${BTN_PRIMARY} w-full sm:w-auto`}>
+              <button
+                type="button"
+                onClick={onClose}
+                className={`${wallet.burnerDeployed ? BTN_PRIMARY : BTN_SM_SECONDARY} w-full sm:w-auto`}
+              >
                 Done
               </button>
             </div>

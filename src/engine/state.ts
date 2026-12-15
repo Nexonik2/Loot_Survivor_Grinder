@@ -5,6 +5,7 @@ import { NECK, beastHit, yourHit } from "./core/damage";
 import { ARMOR_SLOTS, foeOf, type Local } from "./core/engine";
 import { itemOf, levelOf, potionPrice, priceOf, type ItemType, type LootItem } from "./items";
 import { marketOf } from "./market";
+import { RULES } from "./rules";
 import { settingsOf } from "./settings";
 import { BAG_STATS, SUFFIXES, SUFFIX_GREATNESS, effectiveStats, suffixOf } from "./specials";
 
@@ -245,6 +246,16 @@ export function describe(s: Snapshot, id: string): State {
   });
 }
 
+export function explore(full: boolean, canHeal: boolean): Action {
+  if (full) {
+    return RULES.exploreDamage
+      ? { type: "explore", tillDamage: RULES.exploreDamage }
+      : { type: "explore" };
+  }
+  if (canHeal || !RULES.exploreGold) return { type: "explore" };
+  return { type: "explore", tillGold: true };
+}
+
 export function shape(s: State, actions: Action[]): Action[] {
   if (s.beast) return actions;
   const ups = (stat: string) =>
@@ -272,7 +283,13 @@ export function shape(s: State, actions: Action[]): Action[] {
   const healing = exploring ? Math.min(needed, Math.floor(Math.max(0, gold) / price)) : 0;
   const qty = Math.min(Math.max(wanted, healing), needed, Math.floor(gold / price));
   const rest = actions.filter((a) => a.type !== "potions");
-  const random = rest.filter((a) => RANDOM.has(a.type));
+  const healed = Math.min(maxHealth, health + 10 * Math.max(qty, 0));
+  const left = gold - Math.max(qty, 0) * price;
+  const until = (a: Action): Action =>
+    a.type !== "explore" || a.tillDamage || a.tillGold
+      ? a
+      : explore(healed >= maxHealth, left >= price);
+  const random = rest.filter((a) => RANDOM.has(a.type)).map(until);
   const fixed = rest.filter((a) => !RANDOM.has(a.type));
   return [...fixed, ...(qty > 0 ? [{ type: "potions" as const, qty }] : []), ...random];
 }
