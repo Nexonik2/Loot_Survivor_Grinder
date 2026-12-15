@@ -102,6 +102,9 @@ export default function App() {
   const [liveOwnedGames, setLiveOwnedGames] = useState<OwnedGameToken[]>([]);
   const [liveAllHeldGameIds, setLiveAllHeldGameIds] = useState<string[]>([]);
   const [liveHeldBeastCount, setLiveHeldBeastCount] = useState(0);
+  const [chainHydrated, setChainHydrated] = useState(false);
+  const [historyHydrated, setHistoryHydrated] = useState(false);
+  const [gasLoaded, setGasLoaded] = useState(false);
   const [pendingClaims, setPendingClaims] = useState<PendingClaimGame[]>([]);
   const [scanningClaims, setScanningClaims] = useState(false);
   const [claimingStatus, setClaimingStatus] = useState<string | null>(null);
@@ -176,77 +179,81 @@ export default function App() {
 
   const refreshLiveChainState = useCallback(
     async (session: StoredAutomationSession, rpcUrl: string) => {
-      const [deployed, strkRes, beastIds, allGameIds, scannedGames, destCheck] = await Promise.all([
-        isAccountDeployed(rpcUrl, session.automationAddress).catch(() => false),
-        fetchStrkBalance(rpcUrl, session.automationAddress).catch(() => ({
-          wei: 0n,
-          strk: 0,
-        })),
-        fetchHeldBeastTokenIds(rpcUrl, session.automationAddress).catch(() => [] as bigint[]),
-        fetchAllHeldGameTokenIds(rpcUrl, session.automationAddress).catch(() => null),
-        scanOwnedGameNfts(rpcUrl, session.automationAddress).catch(() => null),
-        session.destinationAddress
-          ? verifyDestinationAddress(
-              rpcUrl,
-              session.destinationAddress,
-              session.signerType === "evm" ? session.signerAddress : undefined
-            ).catch(() => ({
-              normalized: session.destinationAddress,
-              status: session.destinationStatus,
-            }))
-          : session.signerType === "evm"
-            ? resolveLootSurvivorGameAccount(rpcUrl, session.signerAddress)
-                .then((resolved) =>
-                  resolved
-                    ? { normalized: resolved.address, status: resolved.status }
-                    : { normalized: "", status: "empty" as const }
-                )
-                .catch(() => ({ normalized: "", status: "empty" as const }))
-            : Promise.resolve({ normalized: "", status: "empty" as const }),
-      ]);
+      try {
+        const [deployed, strkRes, beastIds, allGameIds, scannedGames, destCheck] = await Promise.all([
+          isAccountDeployed(rpcUrl, session.automationAddress).catch(() => false),
+          fetchStrkBalance(rpcUrl, session.automationAddress).catch(() => ({
+            wei: 0n,
+            strk: 0,
+          })),
+          fetchHeldBeastTokenIds(rpcUrl, session.automationAddress).catch(() => [] as bigint[]),
+          fetchAllHeldGameTokenIds(rpcUrl, session.automationAddress).catch(() => null),
+          scanOwnedGameNfts(rpcUrl, session.automationAddress).catch(() => null),
+          session.destinationAddress
+            ? verifyDestinationAddress(
+                rpcUrl,
+                session.destinationAddress,
+                session.signerType === "evm" ? session.signerAddress : undefined
+              ).catch(() => ({
+                normalized: session.destinationAddress,
+                status: session.destinationStatus,
+              }))
+            : session.signerType === "evm"
+              ? resolveLootSurvivorGameAccount(rpcUrl, session.signerAddress)
+                  .then((resolved) =>
+                    resolved
+                      ? { normalized: resolved.address, status: resolved.status }
+                      : { normalized: "", status: "empty" as const }
+                  )
+                  .catch(() => ({ normalized: "", status: "empty" as const }))
+              : Promise.resolve({ normalized: "", status: "empty" as const }),
+        ]);
 
-      setLiveHeldBeastCount(beastIds.length);
-      if (allGameIds !== null) {
-        setLiveAllHeldGameIds(allGameIds);
-      }
-      if (scannedGames !== null) {
-        setLiveOwnedGames((prev) => {
-          const prevMap = new Map(prev.map((g) => [g.rawId ?? String(g.tokenId), g]));
-          return scannedGames.map((g) => {
-            const old = prevMap.get(g.rawId ?? String(g.tokenId));
-            return {
-              ...g,
-              selected: old?.selected ?? false,
-              missionOverride: old?.missionOverride,
-              targetLevelOverride: old?.targetLevelOverride,
-            };
+        setLiveHeldBeastCount(beastIds.length);
+        if (allGameIds !== null) {
+          setLiveAllHeldGameIds(allGameIds);
+        }
+        if (scannedGames !== null) {
+          setLiveOwnedGames((prev) => {
+            const prevMap = new Map(prev.map((g) => [g.rawId ?? String(g.tokenId), g]));
+            return scannedGames.map((g) => {
+              const old = prevMap.get(g.rawId ?? String(g.tokenId));
+              return {
+                ...g,
+                selected: old?.selected ?? false,
+                missionOverride: old?.missionOverride,
+                targetLevelOverride: old?.targetLevelOverride,
+              };
+            });
           });
-        });
-      }
+        }
 
-      const nextDest = destCheck.normalized ?? session.destinationAddress;
-      const nextStatus = destCheck.status;
-      setLiveWallet((prev) => ({
-        ...prev,
-        connected: true,
-        signerType: session.signerType,
-        signerProvider: session.signerProvider,
-        signerAddress: session.signerAddress,
-        destinationAddress: nextDest,
-        destinationStatus: nextStatus,
-        burnerAddress: session.automationAddress,
-        burnerDeployed: deployed,
-        strkBalance: strkRes.strk,
-      }));
-
-      if (nextStatus !== session.destinationStatus || nextDest !== session.destinationAddress) {
-        const updated: StoredAutomationSession = {
-          ...session,
+        const nextDest = destCheck.normalized ?? session.destinationAddress;
+        const nextStatus = destCheck.status;
+        setLiveWallet((prev) => ({
+          ...prev,
+          connected: true,
+          signerType: session.signerType,
+          signerProvider: session.signerProvider,
+          signerAddress: session.signerAddress,
           destinationAddress: nextDest,
           destinationStatus: nextStatus,
-        };
-        setStoredSession(updated);
-        saveSession(updated).catch(() => undefined);
+          burnerAddress: session.automationAddress,
+          burnerDeployed: deployed,
+          strkBalance: strkRes.strk,
+        }));
+
+        if (nextStatus !== session.destinationStatus || nextDest !== session.destinationAddress) {
+          const updated: StoredAutomationSession = {
+            ...session,
+            destinationAddress: nextDest,
+            destinationStatus: nextStatus,
+          };
+          setStoredSession(updated);
+          saveSession(updated).catch(() => undefined);
+        }
+      } finally {
+        setChainHydrated(true);
       }
     },
     []
@@ -307,7 +314,14 @@ export default function App() {
 
     loadSession()
       .then((session) => {
-        if (!active || !session) return;
+        if (!active) return;
+        if (!session) {
+          setChainHydrated(true);
+          setHistoryHydrated(true);
+          return;
+        }
+        setChainHydrated(false);
+        setHistoryHydrated(false);
         setStoredSession(session);
         setUseMockData(false);
         setLiveWallet({
@@ -331,11 +345,19 @@ export default function App() {
             setLiveFinishedGameIds(hist.finishedGameIds ?? []);
             setLiveSurvivingReturns(hist.survivingReturns ?? []);
           })
-          .catch(() => undefined);
+          .catch(() => undefined)
+          .finally(() => {
+            if (active) setHistoryHydrated(true);
+          });
         refreshLiveChainState(session, INITIAL_STRATEGY.customRpcUrl);
         void runClaimsScan(session, INITIAL_STRATEGY.customRpcUrl, true);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (active) {
+          setChainHydrated(true);
+          setHistoryHydrated(true);
+        }
+      });
     return () => {
       active = false;
     };
@@ -499,10 +521,14 @@ export default function App() {
   useEffect(() => {
     if (useMockData) return;
     let active = true;
+    setGasLoaded(false);
     const poll = () => {
       fetchLiveGas(strategy.customRpcUrl, strategy.maxL2Gfri, strategy.maxL1DataGfri)
         .then((g) => {
-          if (active) setGas(g);
+          if (active) {
+            setGas(g);
+            setGasLoaded(true);
+          }
         })
         .catch(() => undefined);
     };
@@ -605,6 +631,8 @@ export default function App() {
   };
 
   const applyNewSession = async (session: StoredAutomationSession, welcomeMsg: string) => {
+    setChainHydrated(false);
+    setHistoryHydrated(false);
     await saveSession(session);
     setStoredSession(session);
     setUseMockData(false);
@@ -628,6 +656,7 @@ export default function App() {
     setLiveBeasts(hist?.beasts ?? []);
     setLiveFinishedGameIds(hist?.finishedGameIds ?? []);
     setLiveSurvivingReturns(hist?.survivingReturns ?? []);
+    setHistoryHydrated(true);
     await refreshLiveChainState(session, strategy.customRpcUrl);
     void runClaimsScan(session, strategy.customRpcUrl, true);
   };
@@ -720,6 +749,8 @@ export default function App() {
     setLiveAllHeldGameIds([]);
     setLiveHeldBeastCount(0);
     setPendingClaims([]);
+    setChainHydrated(false);
+    setHistoryHydrated(true);
     showToast("Disconnected & cleared browser automation session");
   };
 
@@ -1515,6 +1546,10 @@ export default function App() {
     }
   };
 
+  const isInitialChainLoading = !useMockData && Boolean(storedSession) && !chainHydrated;
+  const isHistoryLoading = !useMockData && Boolean(storedSession) && !historyHydrated;
+  const isGasLoading = !useMockData && !gasLoaded;
+
   return (
     <div className="min-h-screen w-full bg-black text-[#f4f7f3] flex flex-col">
       <TopBar
@@ -1530,6 +1565,7 @@ export default function App() {
         beastBatchSize={strategy.beastBatchSize}
         survivingReturnsCount={survivingReturns.length}
         gas={gas}
+        gasLoading={isGasLoading}
         maxL2Gfri={strategy.maxL2Gfri}
         maxL1DataGfri={strategy.maxL1DataGfri}
         wallet={wallet}
@@ -1562,6 +1598,7 @@ export default function App() {
             ownedGamesCount={ownedGames.length}
             heldBeastsCount={heldBeastsCount}
             totalRunsCount={runs.length}
+            loadingChain={isInitialChainLoading}
             onNavigate={setActiveTab}
             onStartMissionMode={handleStartMissionMode}
             onOpenWalletModal={() => {
@@ -1589,6 +1626,7 @@ export default function App() {
                 strategy={strategy}
                 runnerActive={useMockData ? runnerActive : liveRunnerRunning && !liveRunnerPaused}
                 scanningGames={scanningGames}
+                loadingChain={isInitialChainLoading}
                 liveStatus={!useMockData ? liveStatusLine : null}
                 wakeLockActive={!useMockData && wakeLockActive}
                 isLiveMode={!useMockData}
@@ -1644,6 +1682,7 @@ export default function App() {
               <MissionView
                 strategy={strategy}
                 gas={gas}
+                gasLoading={isGasLoading}
                 isLiveMode={!useMockData}
                 runnerRunning={!useMockData && liveRunnerRunning}
                 onChangeStrategy={(patch) =>
@@ -1668,6 +1707,7 @@ export default function App() {
                 ownedGames={ownedGames}
                 survivingReturns={survivingReturns}
                 busyAction={vaultBusy}
+                loadingChain={isInitialChainLoading}
                 pendingClaimsCount={
                   useMockData
                     ? 0
@@ -1701,6 +1741,7 @@ export default function App() {
                 beasts={beasts}
                 beastBatchSize={strategy.beastBatchSize}
                 onChainHeldCount={heldBeastsCount}
+                loadingChain={isInitialChainLoading}
                 pendingClaims={useMockData ? [] : pendingClaims}
                 scanningClaims={scanningClaims}
                 claimingStatus={claimingStatus}
@@ -1714,7 +1755,11 @@ export default function App() {
             )}
 
             {activeTab === "analytics" && (
-              <AnalyticsView runs={runs} onGoToBeasts={() => setActiveTab("beasts")} />
+              <AnalyticsView
+                runs={runs}
+                loading={isHistoryLoading}
+                onGoToBeasts={() => setActiveTab("beasts")}
+              />
             )}
           </div>
         )}

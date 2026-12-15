@@ -14,6 +14,7 @@ interface TopBarProps {
   beastBatchSize: number;
   survivingReturnsCount: number;
   gas: GasTelemetry;
+  gasLoading?: boolean;
   maxL2Gfri: number;
   maxL1DataGfri: number;
   wallet: WalletProfile;
@@ -33,6 +34,7 @@ export function TopBar({
   beastBatchSize,
   survivingReturnsCount,
   gas,
+  gasLoading = false,
   maxL2Gfri,
   maxL1DataGfri,
   wallet,
@@ -225,11 +227,25 @@ export function TopBar({
                 setMobileNavOpen(false);
               }}
               aria-expanded={gasPopoverOpen}
-              aria-label={`Starknet Gas (${currentGasStyle.label}) — click for live L2 and L1 gas details`}
-              className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-[2px] border px-2 sm:px-2.5 py-1.5 font-mono-num text-[11px] transition-colors cursor-pointer ${currentGasStyle.pill}`}
+              aria-label={
+                gasLoading
+                  ? "Fetching live Starknet gas"
+                  : `Starknet Gas (${currentGasStyle.label}) — click for live L2 and L1 gas details`
+              }
+              className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-[2px] border px-2 sm:px-2.5 py-1.5 font-mono-num text-[11px] transition-colors cursor-pointer ${
+                gasLoading
+                  ? "border-[#233321] bg-[#090e09] text-[#8a9488]"
+                  : currentGasStyle.pill
+              }`}
             >
-              <span className={`h-1.5 w-1.5 ${currentGasStyle.dot}`} />
-              <span className="hidden sm:inline">{currentGasStyle.pillText}</span>
+              <span
+                className={`h-1.5 w-1.5 ${
+                  gasLoading ? "bg-[#80ff00] animate-pulse" : currentGasStyle.dot
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {gasLoading ? "GAS: SYNCING" : currentGasStyle.pillText}
+              </span>
               <span className="sm:hidden">GAS</span>
             </button>
 
@@ -240,74 +256,90 @@ export function TopBar({
                     STARKNET NETWORK GAS
                   </span>
                   <span
-                    className={`inline-flex items-center gap-1.5 rounded-[2px] border px-1.5 py-0.5 font-mono-num text-[9px] font-bold uppercase ${currentGasStyle.pill}`}
+                    className={`inline-flex items-center gap-1.5 rounded-[2px] border px-1.5 py-0.5 font-mono-num text-[9px] font-bold uppercase ${
+                      gasLoading
+                        ? "border-[#233321] bg-[#090e09] text-[#8a9488]"
+                        : currentGasStyle.pill
+                    }`}
                   >
-                    <span className={`h-1.5 w-1.5 ${currentGasStyle.dot}`} />
-                    {currentGasStyle.label}
+                    <span
+                      className={`h-1.5 w-1.5 ${
+                        gasLoading ? "bg-[#80ff00] animate-pulse" : currentGasStyle.dot
+                      }`}
+                    />
+                    {gasLoading ? "SYNCING" : currentGasStyle.label}
                   </span>
                 </div>
 
-                {/* Live L2 & L1 Data Gas Bars */}
-                <div className="space-y-2.5">
-                  {[
-                    {
-                      label: "L2 GAS",
-                      current: gas.l2Gfri,
-                      max: maxL2Gfri,
-                      ratio: l2Ratio,
-                    },
-                    {
-                      label: "L1 DATA GAS",
-                      current: gas.l1DataGfri,
-                      max: maxL1DataGfri,
-                      ratio: l1Ratio,
-                    },
-                  ].map((m) => {
-                    const over = m.max > 0 && m.current > m.max;
-                    const warn = !over && m.ratio >= 0.8;
-                    const pct = Math.min(100, Math.max(4, Math.round(m.ratio * 100)));
-                    return (
-                      <div key={m.label} className="space-y-1">
-                        <div className="flex items-center justify-between font-mono-num text-[11px]">
-                          <span className="text-[#8a9488]">{m.label}</span>
-                          <span
-                            className={`font-semibold ${
-                              over
-                                ? "text-[#ff7070]"
-                                : warn
-                                  ? "text-amber-300"
-                                  : "text-[#f4f7f3]"
-                            }`}
-                          >
-                            {m.current.toFixed(1)} / {m.max} gfri
-                            {over && (
-                              <span className="ml-1.5 rounded-[2px] border border-[#ff4d4d]/50 bg-[#ff4d4d]/15 px-1 py-0.2 text-[9px] font-bold text-[#ff7070]">
-                                OVER
+                {gasLoading ? (
+                  <div className="rounded-[2px] border border-[#1d2b1c] bg-black px-3 py-4 text-center font-mono-num text-[11px] text-[#80ff00] animate-pulse">
+                    Fetching live Starknet gas...
+                  </div>
+                ) : (
+                  <>
+                    {/* Live L2 & L1 Data Gas Bars */}
+                    <div className="space-y-2.5">
+                      {[
+                        {
+                          label: "L2 GAS",
+                          current: gas.l2Gfri,
+                          max: maxL2Gfri,
+                          ratio: l2Ratio,
+                        },
+                        {
+                          label: "L1 DATA GAS",
+                          current: gas.l1DataGfri,
+                          max: maxL1DataGfri,
+                          ratio: l1Ratio,
+                        },
+                      ].map((m) => {
+                        const over = m.max > 0 && m.current > m.max;
+                        const warn = !over && m.ratio >= 0.8;
+                        const pct = Math.min(100, Math.max(4, Math.round(m.ratio * 100)));
+                        return (
+                          <div key={m.label} className="space-y-1">
+                            <div className="flex items-center justify-between font-mono-num text-[11px]">
+                              <span className="text-[#8a9488]">{m.label}</span>
+                              <span
+                                className={`font-semibold ${
+                                  over
+                                    ? "text-[#ff7070]"
+                                    : warn
+                                      ? "text-amber-300"
+                                      : "text-[#f4f7f3]"
+                                }`}
+                              >
+                                {m.current.toFixed(1)} / {m.max} gfri
+                                {over && (
+                                  <span className="ml-1.5 rounded-[2px] border border-[#ff4d4d]/50 bg-[#ff4d4d]/15 px-1 py-0.2 text-[9px] font-bold text-[#ff7070]">
+                                    OVER
+                                  </span>
+                                )}
                               </span>
-                            )}
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden border border-[#1d2b1c] bg-black">
-                          <div
-                            className={`h-full transition-all duration-300 ${
-                              over
-                                ? "bg-[#ff4d4d]"
-                                : warn
-                                  ? "bg-amber-400"
-                                  : "bg-[#80ff00]"
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden border border-[#1d2b1c] bg-black">
+                              <div
+                                className={`h-full transition-all duration-300 ${
+                                  over
+                                    ? "bg-[#ff4d4d]"
+                                    : warn
+                                      ? "bg-amber-400"
+                                      : "bg-[#80ff00]"
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
 
-                <div className="flex items-center justify-between font-mono-num text-[10px] text-[#7a8478]">
-                  <span>Est. ~{gas.estStrkPerMove.toFixed(4)} STRK/move</span>
-                  <span>Updated {gas.updatedAt}</span>
-                </div>
+                    <div className="flex items-center justify-between font-mono-num text-[10px] text-[#7a8478]">
+                      <span>Est. ~{gas.estStrkPerMove.toFixed(4)} STRK/move</span>
+                      <span>Updated {gas.updatedAt}</span>
+                    </div>
+                  </>
+                )}
 
                 {/* Quick Limit Presets */}
                 <div className="space-y-1.5 border-t border-[#182218] pt-2.5">

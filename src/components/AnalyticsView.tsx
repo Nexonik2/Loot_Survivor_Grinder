@@ -6,10 +6,11 @@ import { BTN_SM_SECONDARY, INPUT_SHARP } from "./ui/styles";
 
 interface AnalyticsViewProps {
   runs: RunRecord[];
+  loading?: boolean;
   onGoToBeasts?: () => void;
 }
 
-export function AnalyticsView({ runs, onGoToBeasts }: AnalyticsViewProps) {
+export function AnalyticsView({ runs, loading = false, onGoToBeasts }: AnalyticsViewProps) {
   const [search, setSearch] = useState("");
   const [dungeonFilter, setDungeonFilter] = useState<"all" | DungeonMode>("all");
   const [outcomeFilter, setOutcomeFilter] = useState<"all" | "died" | "returned">("all");
@@ -235,9 +236,17 @@ export function AnalyticsView({ runs, onGoToBeasts }: AnalyticsViewProps) {
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-12 text-center text-xs text-[#8a9488]">
-                    {runs.length === 0
-                      ? "No completed runs tracked yet. Start a mission or toggle Mock Data in the header to preview analytics."
-                      : "No runs match your current filters."}
+                    {runs.length === 0 ? (
+                      loading ? (
+                        <span className="font-mono-num text-[#80ff00] animate-pulse">
+                          Loading run history...
+                        </span>
+                      ) : (
+                        "No completed runs tracked yet. Start a mission or toggle Mock Data in the header to preview analytics."
+                      )
+                    ) : (
+                      "No runs match your current filters."
+                    )}
                   </td>
                 </tr>
               ) : (

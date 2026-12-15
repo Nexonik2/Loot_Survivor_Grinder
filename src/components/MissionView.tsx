@@ -15,6 +15,7 @@ import { BTN_HIGHLIGHT, BTN_PRIMARY, INPUT_SHARP } from "./ui/styles";
 interface MissionViewProps {
   strategy: StrategyConfig;
   gas: GasTelemetry;
+  gasLoading?: boolean;
   isLiveMode?: boolean;
   runnerRunning?: boolean;
   onChangeStrategy: (patch: Partial<StrategyConfig>) => void;
@@ -362,6 +363,7 @@ function ModePolicyHeaderAndControls({
 export function MissionView({
   strategy,
   gas,
+  gasLoading = false,
   isLiveMode = false,
   runnerRunning = false,
   onChangeStrategy,
@@ -629,99 +631,107 @@ export function MissionView({
 
             {/* Live Network Gas vs Max Thresholds */}
             <div className="rounded-[2px] border border-[#1a2619] bg-black p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-[10px]">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-[2px] border px-1.5 py-0.5 font-bold uppercase ${
-                      gas.status === "spike"
-                        ? "border-[#ff4d4d]/55 bg-[#160606] text-[#ff8888]"
-                        : gas.status === "high"
-                          ? "border-orange-400/45 bg-[#120a04] text-orange-200"
-                          : gas.status === "moderate"
-                            ? "border-yellow-400/35 bg-[#0e0d05] text-yellow-200"
-                            : "border-[#233321] bg-[#090e09] text-[#80ff00]"
-                    }`}
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 ${
-                        gas.status === "spike"
-                          ? "bg-[#ff4d4d]"
-                          : gas.status === "high"
-                            ? "bg-orange-400"
-                            : gas.status === "moderate"
-                              ? "bg-yellow-400"
-                              : "bg-[#80ff00]"
-                      }`}
-                    />
-                    {gas.status === "spike"
-                      ? "PAUSED (SPIKE)"
-                      : gas.status === "high"
-                        ? "HIGH"
-                        : gas.status === "moderate"
-                          ? "MEDIUM"
-                          : "LOW"}
-                  </span>
-                  <span className="text-[#98a296]">
-                    ~{gas.estStrkPerMove.toFixed(4)} STRK/move
-                  </span>
+              {gasLoading ? (
+                <div className="py-2 text-center font-mono-num text-[11px] text-[#80ff00] animate-pulse">
+                  Fetching live Starknet gas...
                 </div>
-                <span className="text-[#6d776b]">Updated {gas.updatedAt}</span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  {
-                    label: "LIVE L2 GAS",
-                    current: gas.l2Gfri,
-                    max: strategy.maxL2Gfri,
-                  },
-                  {
-                    label: "LIVE L1 DATA",
-                    current: gas.l1DataGfri,
-                    max: strategy.maxL1DataGfri,
-                  },
-                ].map((m) => {
-                  const ratio = m.max > 0 ? m.current / m.max : 0;
-                  const over = m.max > 0 && m.current > m.max;
-                  const warn = !over && ratio >= 0.8;
-                  const pct = Math.min(100, Math.max(4, Math.round(ratio * 100)));
-                  return (
-                    <div key={m.label} className="space-y-1">
-                      <div className="flex items-center justify-between font-mono-num text-[11px]">
-                        <span className="text-[#8a9488]">{m.label}</span>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-[10px]">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-1.5 py-0.5 font-bold uppercase ${
+                          gas.status === "spike"
+                            ? "border-[#ff4d4d]/55 bg-[#160606] text-[#ff8888]"
+                            : gas.status === "high"
+                              ? "border-orange-400/45 bg-[#120a04] text-orange-200"
+                              : gas.status === "moderate"
+                                ? "border-yellow-400/35 bg-[#0e0d05] text-yellow-200"
+                                : "border-[#233321] bg-[#090e09] text-[#80ff00]"
+                        }`}
+                      >
                         <span
-                          className={`font-semibold ${
-                            over
-                              ? "text-[#ff7070]"
-                              : warn
-                                ? "text-amber-300"
-                                : "text-[#f4f7f3]"
-                          }`}
-                        >
-                          {m.current.toFixed(1)} / {m.max} gfri
-                          {over && (
-                            <span className="ml-1.5 text-[9px] font-bold text-[#ff7070]">
-                              OVER LIMIT
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden border border-[#1d2b1c] bg-[#040704]">
-                        <div
-                          className={`h-full transition-all duration-300 ${
-                            over
+                          className={`h-1.5 w-1.5 ${
+                            gas.status === "spike"
                               ? "bg-[#ff4d4d]"
-                              : warn
-                                ? "bg-amber-400"
-                                : "bg-[#80ff00]"
+                              : gas.status === "high"
+                                ? "bg-orange-400"
+                                : gas.status === "moderate"
+                                  ? "bg-yellow-400"
+                                  : "bg-[#80ff00]"
                           }`}
-                          style={{ width: `${pct}%` }}
                         />
-                      </div>
+                        {gas.status === "spike"
+                          ? "PAUSED (SPIKE)"
+                          : gas.status === "high"
+                            ? "HIGH"
+                            : gas.status === "moderate"
+                              ? "MEDIUM"
+                              : "LOW"}
+                      </span>
+                      <span className="text-[#98a296]">
+                        ~{gas.estStrkPerMove.toFixed(4)} STRK/move
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
+                    <span className="text-[#6d776b]">Updated {gas.updatedAt}</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {[
+                      {
+                        label: "LIVE L2 GAS",
+                        current: gas.l2Gfri,
+                        max: strategy.maxL2Gfri,
+                      },
+                      {
+                        label: "LIVE L1 DATA",
+                        current: gas.l1DataGfri,
+                        max: strategy.maxL1DataGfri,
+                      },
+                    ].map((m) => {
+                      const ratio = m.max > 0 ? m.current / m.max : 0;
+                      const over = m.max > 0 && m.current > m.max;
+                      const warn = !over && ratio >= 0.8;
+                      const pct = Math.min(100, Math.max(4, Math.round(ratio * 100)));
+                      return (
+                        <div key={m.label} className="space-y-1">
+                          <div className="flex items-center justify-between font-mono-num text-[11px]">
+                            <span className="text-[#8a9488]">{m.label}</span>
+                            <span
+                              className={`font-semibold ${
+                                over
+                                  ? "text-[#ff7070]"
+                                  : warn
+                                    ? "text-amber-300"
+                                    : "text-[#f4f7f3]"
+                              }`}
+                            >
+                              {m.current.toFixed(1)} / {m.max} gfri
+                              {over && (
+                                <span className="ml-1.5 text-[9px] font-bold text-[#ff7070]">
+                                  OVER LIMIT
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden border border-[#1d2b1c] bg-[#040704]">
+                            <div
+                              className={`h-full transition-all duration-300 ${
+                                over
+                                  ? "bg-[#ff4d4d]"
+                                  : warn
+                                    ? "bg-amber-400"
+                                    : "bg-[#80ff00]"
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-2">

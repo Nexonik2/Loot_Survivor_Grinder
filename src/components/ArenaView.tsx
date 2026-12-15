@@ -93,6 +93,7 @@ interface ArenaViewProps {
   strategy: StrategyConfig;
   runnerActive: boolean;
   scanningGames?: boolean;
+  loadingChain?: boolean;
   liveStatus?: string | null;
   wakeLockActive?: boolean;
   isLiveMode?: boolean;
@@ -125,6 +126,7 @@ interface AutomationSchedulerProps {
   seats: SeatState[];
   strategy: StrategyConfig;
   scanningGames: boolean;
+  loadingChain: boolean;
   isLiveMode: boolean;
   runnerRunning: boolean;
   walletConnected: boolean;
@@ -145,6 +147,7 @@ function AutomationScheduler({
   seats,
   strategy,
   scanningGames,
+  loadingChain,
   isLiveMode,
   runnerRunning,
   walletConnected,
@@ -193,10 +196,14 @@ function AutomationScheduler({
   ];
   const filterOptions = allFilterOptions.filter((opt) => opt.id === "all" || opt.count > 0);
 
+  const isFetchingGames = loadingChain || scanningGames;
+
   let blockerMsg: string | null = null;
   if (isLiveMode) {
     if (!walletConnected) {
       blockerMsg = "Connect your wallet on the Wallet tab first.";
+    } else if (loadingChain) {
+      blockerMsg = "Fetching wallet balances & games from Starknet...";
     } else if (!walletDeployed) {
       blockerMsg = "Deposit STRK and deploy your Automation Wallet first.";
     } else if (strkBalance < strategy.strkFloor) {
@@ -237,12 +244,12 @@ function AutomationScheduler({
               <button
                 type="button"
                 onClick={onRescanGames}
-                disabled={scanningGames}
+                disabled={isFetchingGames}
                 title="Rescan automation wallet"
                 aria-label="Rescan automation wallet"
                 className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[#223320] bg-black text-[#98a296] hover:border-[#80ff00] hover:text-[#80ff00] disabled:opacity-40 transition-colors cursor-pointer"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${scanningGames ? "animate-spin" : ""}`} />
+                <RefreshCw className={`h-3.5 w-3.5 ${isFetchingGames ? "animate-spin" : ""}`} />
               </button>
             </div>
           </div>
@@ -274,18 +281,30 @@ function AutomationScheduler({
           )}
 
           {walletGames.length === 0 ? (
-            <div className="rounded-[2px] border border-dashed border-[#20301e] bg-black/70 py-10 px-4 text-center space-y-2.5">
-              <div className="text-xs text-[#98a296]">
-                {ownedGames.length === 0
-                  ? "No unplayed games held in your automation wallet yet."
-                  : "All owned games are currently running in Arena seats."}
+            isFetchingGames ? (
+              <div className="rounded-[2px] border border-dashed border-[#243822] bg-black/70 py-10 px-4 text-center space-y-2">
+                <div className="inline-flex items-center justify-center gap-2 font-mono-num text-xs font-semibold text-[#80ff00]">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  <span>Fetching games from Starknet...</span>
+                </div>
+                <p className="text-[11px] text-[#7a8478]">
+                  Checking your automation wallet for unplayed and in-progress runs.
+                </p>
               </div>
-              {ownedGames.length === 0 && (
-                <button type="button" onClick={onGoToVault} className={BTN_SM_SECONDARY}>
-                  Open Wallet
-                </button>
-              )}
-            </div>
+            ) : (
+              <div className="rounded-[2px] border border-dashed border-[#20301e] bg-black/70 py-10 px-4 text-center space-y-2.5">
+                <div className="text-xs text-[#98a296]">
+                  {ownedGames.length === 0
+                    ? "No unplayed games held in your automation wallet yet."
+                    : "All owned games are currently running in Arena seats."}
+                </div>
+                {ownedGames.length === 0 && (
+                  <button type="button" onClick={onGoToVault} className={BTN_SM_SECONDARY}>
+                    Open Wallet
+                  </button>
+                )}
+              </div>
+            )
           ) : (
             <div className="max-h-80 overflow-y-auto space-y-1.5 pr-1">
               {filteredWalletGames.map((game) => {
@@ -463,7 +482,13 @@ function AutomationScheduler({
         {/* Footer Actions (+ Blocker notice only if blocked) */}
         <div className="space-y-3 border-t border-[#182218] pt-4">
           {blockerMsg && (
-            <div className="rounded-[2px] border border-amber-400/35 bg-amber-400/8 px-3 py-2 font-mono-num text-[11px] text-amber-200">
+            <div
+              className={`rounded-[2px] border px-3 py-2 font-mono-num text-[11px] ${
+                loadingChain
+                  ? "border-[#243822] bg-[#070e07] text-[#80ff00] animate-pulse"
+                  : "border-amber-400/35 bg-amber-400/8 text-amber-200"
+              }`}
+            >
               {blockerMsg}
             </div>
           )}
@@ -481,7 +506,10 @@ function AutomationScheduler({
             <button
               type="button"
               onClick={onStartLiveGrind}
-              disabled={isLiveMode && (!walletConnected || !walletDeployed || scheduledGames.length === 0)}
+              disabled={
+                isLiveMode &&
+                (loadingChain || !walletConnected || !walletDeployed || scheduledGames.length === 0)
+              }
               className={`${BTN_PRIMARY} shrink-0 disabled:opacity-40 disabled:cursor-not-allowed`}
             >
               {isLiveMode
@@ -503,6 +531,7 @@ export function ArenaView({
   strategy,
   runnerActive,
   scanningGames = false,
+  loadingChain = false,
   liveStatus,
   wakeLockActive,
   isLiveMode = false,
@@ -556,6 +585,7 @@ export function ArenaView({
         seats={seats}
         strategy={strategy}
         scanningGames={scanningGames}
+        loadingChain={loadingChain}
         isLiveMode={isLiveMode}
         runnerRunning={runnerRunning}
         walletConnected={walletConnected}
@@ -973,6 +1003,7 @@ export function ArenaView({
             seats={seats}
             strategy={strategy}
             scanningGames={scanningGames}
+            loadingChain={loadingChain}
             isLiveMode={isLiveMode}
             runnerRunning={runnerRunning}
             walletConnected={walletConnected}

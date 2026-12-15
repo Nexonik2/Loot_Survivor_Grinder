@@ -24,6 +24,7 @@ interface VaultViewProps {
   ownedGames: OwnedGameToken[];
   survivingReturns: SurvivingRunToken[];
   busyAction: string | null;
+  loadingChain?: boolean;
   pendingClaimsCount?: number;
   pendingClaimsGamesCount?: number;
   scanningClaims?: boolean;
@@ -54,6 +55,7 @@ export function VaultView({
   ownedGames,
   survivingReturns,
   busyAction,
+  loadingChain = false,
   pendingClaimsCount = 0,
   pendingClaimsGamesCount = 0,
   scanningClaims = false,
@@ -222,17 +224,27 @@ export function VaultView({
             </h2>
             <span
               className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono-num text-[10px] font-semibold uppercase tracking-wider ${
-                wallet.burnerDeployed
-                  ? "border-[#80ff00]/40 bg-[#80ff00]/10 text-[#80ff00]"
-                  : "border-amber-400/40 bg-amber-400/10 text-amber-300"
+                loadingChain
+                  ? "border-[#2a3f28] bg-[#0a120a] text-[#80ff00] animate-pulse"
+                  : wallet.burnerDeployed
+                    ? "border-[#80ff00]/40 bg-[#80ff00]/10 text-[#80ff00]"
+                    : "border-amber-400/40 bg-amber-400/10 text-amber-300"
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 ${
-                  wallet.burnerDeployed ? "bg-[#80ff00]" : "bg-amber-400"
+                  loadingChain
+                    ? "bg-[#80ff00]"
+                    : wallet.burnerDeployed
+                      ? "bg-[#80ff00]"
+                      : "bg-amber-400"
                 }`}
               />
-              {wallet.burnerDeployed ? "DEPLOYED ON MAINNET" : "NOT DEPLOYED"}
+              {loadingChain
+                ? "SYNCING..."
+                : wallet.burnerDeployed
+                  ? "DEPLOYED ON MAINNET"
+                  : "NOT DEPLOYED"}
             </span>
           </div>
 
@@ -255,7 +267,7 @@ export function VaultView({
                   </button>
                 </div>
 
-                {!wallet.burnerDeployed && (
+                {!loadingChain && !wallet.burnerDeployed && (
                   <div className="card-surface p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-amber-400/35">
                     <div className="text-xs text-[#c7d1c5]">
                       This Starknet account is counterfactual until deployed once on-chain (~0.3 STRK gas).{" "}
@@ -338,9 +350,15 @@ export function VaultView({
               <div className="font-mono-num text-[10px] uppercase tracking-wider text-[#7a8478]">
                 STRK BALANCE
               </div>
-              <div className="mt-1 font-mono-num text-2xl font-bold text-[#f4f7f3]">
-                {wallet.strkBalance.toFixed(2)}
-              </div>
+              {loadingChain ? (
+                <div className="mt-2 font-mono-num text-sm font-semibold text-[#8a9488] animate-pulse">
+                  Fetching...
+                </div>
+              ) : (
+                <div className="mt-1 font-mono-num text-2xl font-bold text-[#f4f7f3]">
+                  {wallet.strkBalance.toFixed(2)}
+                </div>
+              )}
               <div className="mt-1 font-mono-num text-[10px] text-[#80ff00]">
                 FLOOR: {strkFloor} STRK
               </div>
@@ -352,7 +370,7 @@ export function VaultView({
                   <span className="font-mono-num text-[10px] uppercase tracking-wider text-[#7a8478]">
                     HELD GAMES
                   </span>
-                  {totalHeldGamesCount > 0 && (
+                  {!loadingChain && totalHeldGamesCount > 0 && (
                     <button
                       type="button"
                       onClick={() => setShowHeldDetails((v) => !v)}
@@ -367,24 +385,32 @@ export function VaultView({
                     </button>
                   )}
                 </div>
-                <div className="mt-1 flex items-baseline gap-2">
-                  <span className="font-mono-num text-2xl font-bold text-[#80ff00]">
-                    {ownedGames.length}
-                  </span>
-                  <span className="font-mono-num text-[10px] text-[#7a8478]">
-                    PLAYABLE · {endedGamesCount} ENDED
-                  </span>
-                </div>
+                {loadingChain ? (
+                  <div className="mt-2 font-mono-num text-sm font-semibold text-[#8a9488] animate-pulse">
+                    Fetching...
+                  </div>
+                ) : (
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span className="font-mono-num text-2xl font-bold text-[#80ff00]">
+                      {ownedGames.length}
+                    </span>
+                    <span className="font-mono-num text-[10px] text-[#7a8478]">
+                      PLAYABLE · {endedGamesCount} ENDED
+                    </span>
+                  </div>
+                )}
               </div>
               <button
                 type="button"
                 onClick={onReturnAllHeldGames}
-                disabled={totalHeldGamesCount === 0 || !destReady || Boolean(busyAction)}
+                disabled={loadingChain || totalHeldGamesCount === 0 || !destReady || Boolean(busyAction)}
                 className={BTN_SM_HIGHLIGHT}
               >
-                {busyAction === "return_held_games"
-                  ? "Returning Games..."
-                  : `Return All (${totalHeldGamesCount})`}
+                {loadingChain
+                  ? "Syncing..."
+                  : busyAction === "return_held_games"
+                    ? "Returning Games..."
+                    : `Return All (${totalHeldGamesCount})`}
               </button>
             </div>
 
@@ -562,9 +588,15 @@ export function VaultView({
                 )}
               </div>
               <p className="text-xs text-[#98a296]">
-                {pendingClaimsCount > 0
-                  ? `${pendingClaimsCount} unclaimed beast${pendingClaimsCount > 1 ? "s" : ""} found across ${pendingClaimsGamesCount} ended run${pendingClaimsGamesCount > 1 ? "s" : ""}. Mint them so you don't lose caught beasts.`
-                  : "Scan ended game NFTs in your automation wallet for any unminted or yoinkable beasts."}
+                {pendingClaimsCount > 0 ? (
+                  `${pendingClaimsCount} unclaimed beast${pendingClaimsCount > 1 ? "s" : ""} found across ${pendingClaimsGamesCount} ended run${pendingClaimsGamesCount > 1 ? "s" : ""}. Mint them so you don't lose caught beasts.`
+                ) : scanningClaims ? (
+                  <span className="font-mono-num text-[#80ff00] animate-pulse">
+                    Fetching ended runs &amp; checking for unclaimed beasts...
+                  </span>
+                ) : (
+                  "Scan ended game NFTs in your automation wallet for any unminted or yoinkable beasts."
+                )}
               </p>
               {claimingStatus && (
                 <div className="rounded-[2px] border border-[#80ff00]/35 bg-[#0a140a] px-2.5 py-1.5 font-mono-num text-[10px] text-[#80ff00]">
@@ -612,7 +644,9 @@ export function VaultView({
                 COLLECTED BEASTS (BATCH SWEEP)
               </h3>
               <span className="font-mono-num text-xs font-bold text-[#80ff00]">
-                {heldBeastsCount} / {beastBatchSize}
+                {loadingChain && heldBeastsCount === 0
+                  ? "Fetching..."
+                  : `${heldBeastsCount} / ${beastBatchSize}`}
               </span>
             </div>
 
@@ -624,9 +658,11 @@ export function VaultView({
                 />
               </div>
               <p className="text-xs text-[#98a296]">
-                {heldBeastsCount >= beastBatchSize
-                  ? "Batch threshold reached. Ready for single-tx multicall sweep."
-                  : `Holding ${heldBeastsCount} beasts in your automation wallet to save gas. Auto-sweeps at ${beastBatchSize}.`}
+                {loadingChain && heldBeastsCount === 0
+                  ? "Fetching beast holdings from Starknet..."
+                  : heldBeastsCount >= beastBatchSize
+                    ? "Batch threshold reached. Ready for single-tx multicall sweep."
+                    : `Holding ${heldBeastsCount} beasts in your automation wallet to save gas. Auto-sweeps at ${beastBatchSize}.`}
               </p>
             </div>
 

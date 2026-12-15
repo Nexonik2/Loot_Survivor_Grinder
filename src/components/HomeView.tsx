@@ -7,6 +7,7 @@ interface HomeViewProps {
   ownedGamesCount: number;
   heldBeastsCount: number;
   totalRunsCount: number;
+  loadingChain?: boolean;
   onNavigate: (tab: NavTab) => void;
   onStartMissionMode: (mission: MissionType) => void;
   onOpenWalletModal: () => void;
@@ -27,6 +28,7 @@ export function HomeView({
   ownedGamesCount,
   heldBeastsCount,
   totalRunsCount,
+  loadingChain = false,
   onNavigate,
   onStartMissionMode,
   onOpenWalletModal,
@@ -69,21 +71,25 @@ export function HomeView({
       name: "Strategy",
       summary:
         "Set per-dungeon risk profiles for Beast Farming and Leveling Skip, batch sizes, and gas limits.",
-      meta: `${ownedGamesCount} UNPLAYED GAMES`,
+      meta: loadingChain ? "FETCHING GAMES..." : `${ownedGamesCount} UNPLAYED GAMES`,
       cta: "Configure Strategy",
     },
     {
       tab: "vault",
       name: "Automation Wallet",
       summary: "Copy your automation address, check STRK, sweep beasts, or withdraw everything.",
-      meta: wallet.connected ? `${wallet.strkBalance.toFixed(1)} STRK REMAINING` : "NOT CONNECTED",
+      meta: !wallet.connected
+        ? "NOT CONNECTED"
+        : loadingChain
+          ? "FETCHING BALANCE..."
+          : `${wallet.strkBalance.toFixed(1)} STRK REMAINING`,
       cta: "Open Wallet",
     },
     {
       tab: "beasts",
       name: "Collected Beasts",
       summary: "Browse captured beasts and see which ones are waiting to be sent to your main wallet.",
-      meta: `${heldBeastsCount} IN AUTOMATION WALLET`,
+      meta: loadingChain ? "FETCHING BEASTS..." : `${heldBeastsCount} IN AUTOMATION WALLET`,
       cta: "View Beasts",
     },
     {

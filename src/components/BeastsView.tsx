@@ -27,6 +27,7 @@ interface BeastsViewProps {
   beasts: BeastRecord[];
   beastBatchSize: number;
   onChainHeldCount?: number;
+  loadingChain?: boolean;
   pendingClaims?: PendingClaimGame[];
   scanningClaims?: boolean;
   claimingStatus?: string | null;
@@ -42,6 +43,7 @@ export function BeastsView({
   beasts,
   beastBatchSize,
   onChainHeldCount = 0,
+  loadingChain = false,
   pendingClaims = [],
   scanningClaims = false,
   claimingStatus = null,
@@ -106,9 +108,15 @@ export function BeastsView({
                 )}
               </div>
               <p className="text-xs text-[#98a296]">
-                {totalPendingBeasts > 0
-                  ? `Found ${totalPendingBeasts} unminted or yoinkable beast${totalPendingBeasts > 1 ? "s" : ""} across ${pendingClaims.length} ended game${pendingClaims.length > 1 ? "s" : ""} in your automation wallet.`
-                  : "Scan ended game NFTs in your automation wallet to verify and mint any beasts not yet claimed on-chain."}
+                {totalPendingBeasts > 0 ? (
+                  `Found ${totalPendingBeasts} unminted or yoinkable beast${totalPendingBeasts > 1 ? "s" : ""} across ${pendingClaims.length} ended game${pendingClaims.length > 1 ? "s" : ""} in your automation wallet.`
+                ) : scanningClaims ? (
+                  <span className="font-mono-num text-[#80ff00] animate-pulse">
+                    Fetching ended runs from Starknet to check for unclaimed beasts...
+                  </span>
+                ) : (
+                  "Scan ended game NFTs in your automation wallet to verify and mint any beasts not yet claimed on-chain."
+                )}
               </p>
             </div>
 
@@ -274,7 +282,9 @@ export function BeastsView({
             <div className="font-mono-num text-xs font-semibold text-[#f4f7f3]">
               IN AUTOMATION WALLET:{" "}
               <span className="text-[#80ff00]">
-                {effectiveHeldCount} / {beastBatchSize}
+                {loadingChain && effectiveHeldCount === 0
+                  ? "Fetching..."
+                  : `${effectiveHeldCount} / ${beastBatchSize}`}
               </span>
             </div>
             <div className="font-mono-num text-[10px] text-[#7a8478]">
@@ -359,9 +369,17 @@ export function BeastsView({
       {/* Trophy Grid */}
       {filtered.length === 0 ? (
         <div className="sharp-surface py-16 px-4 text-center text-sm text-[#8a9488]">
-          {beasts.length === 0
-            ? "No captured beasts yet. Complete runs in Beast Farming mode or toggle Mock Data in the header to preview Collected Beasts."
-            : "No beasts match your current filter."}
+          {beasts.length === 0 ? (
+            loadingChain || scanningClaims ? (
+              <span className="font-mono-num text-xs text-[#80ff00] animate-pulse">
+                Fetching wallet beasts &amp; scanning ended runs...
+              </span>
+            ) : (
+              "No captured beasts yet. Complete runs in Beast Farming mode or toggle Mock Data in the header to preview Collected Beasts."
+            )
+          ) : (
+            "No beasts match your current filter."
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
