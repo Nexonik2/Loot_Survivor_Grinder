@@ -24,6 +24,7 @@ export const INITIAL_WALLET: WalletProfile = {
   burnerDeployed: true,
   strkBalance: 50.32,
   dticketBalance: 12,
+  survivorBalance: 42,
   wakeLockEnabled: true,
   backupExported: false,
 };
@@ -39,6 +40,7 @@ export const EMPTY_WALLET: WalletProfile = {
   burnerDeployed: false,
   strkBalance: 0,
   dticketBalance: 0,
+  survivorBalance: 0,
   wakeLockEnabled: false,
   backupExported: false,
 };

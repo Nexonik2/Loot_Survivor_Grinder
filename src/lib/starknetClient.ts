@@ -25,6 +25,7 @@ import {
   PG_EVM_REGISTRY,
   shortGameId,
   STRK,
+  SURVIVOR,
   u256,
 } from "./contracts";
 
@@ -288,6 +289,21 @@ export async function fetchDticketBalance(
     tokens: formatStrkNumber(wei),
     whole: Number(wei / ONE_DTICKET),
   };
+}
+
+export async function fetchSurvivorBalance(
+  rpcUrl: string,
+  address: string
+): Promise<{ wei: bigint; tokens: number }> {
+  const norm = normalizeStarknetAddress(address);
+  if (!norm) return { wei: 0n, tokens: 0 };
+  const [low, high] = await createProvider(rpcUrl).callContract({
+    contractAddress: SURVIVOR,
+    entrypoint: "balance_of",
+    calldata: [norm],
+  });
+  const wei = BigInt(low) + (BigInt(high) << 128n);
+  return { wei, tokens: formatStrkNumber(wei) };
 }
 
 export async function fetchHeldBeastTokenIds(
@@ -594,24 +610,65 @@ function extractMintedGameIdsFromEvents(
   return out;
 }
 
+export async function sweepSurvivorTokens(
+  rpcUrl: string,
+  privateKey: string,
+  owner: string,
+  destination: string
+): Promise<{ amount: number; txHash: string }> {
+  const dest = await assertValidDestination(rpcUrl, destination);
+  if (!(await isAccountDeployed(rpcUrl, owner))) {
+    throw new Error(
+      "Automation wallet is not deployed yet. Deploy it first to transfer SURVIVOR out."
+    );
+  }
+  const bal = await fetchSurvivorBalance(rpcUrl, owner);
+  if (bal.wei === 0n) {
+    throw new Error("No SURVIVOR tokens held in automation wallet to transfer.");
+  }
+  const calls: Call[] = [
+    {
+      contractAddress: SURVIVOR,
+      entrypoint: "transfer",
+      calldata: [dest, ...u256(bal.wei)],
+    },
+  ];
+  const txHash = await executeAndWait(rpcUrl, owner, privateKey, calls);
+  return { amount: bal.tokens, txHash };
+}
+
 export async function sweepAllBeasts(
   rpcUrl: string,
   privateKey: string,
   owner: string,
   destination: string
-): Promise<{ count: number; txHash: string }> {
+): Promise<{ count: number; survivorSent: number; txHash: string }> {
   const dest = await assertValidDestination(rpcUrl, destination);
-  const ids = await fetchHeldBeastTokenIds(rpcUrl, owner);
-  if (ids.length === 0) {
-    throw new Error("No beasts held in automation wallet to sweep.");
+  const [ids, survivorRes] = await Promise.all([
+    fetchHeldBeastTokenIds(rpcUrl, owner),
+    fetchSurvivorBalance(rpcUrl, owner).catch(() => ({ wei: 0n, tokens: 0 })),
+  ]);
+  if (ids.length === 0 && survivorRes.wei === 0n) {
+    throw new Error("No beasts or SURVIVOR held in automation wallet to sweep.");
   }
-  const calls: Call[] = ids.map((id) => ({
-    contractAddress: BEAST_NFT,
-    entrypoint: "transfer_from",
-    calldata: [owner, dest, ...u256(id)],
-  }));
+  const calls: Call[] = [
+    ...ids.map((id) => ({
+      contractAddress: BEAST_NFT,
+      entrypoint: "transfer_from",
+      calldata: [owner, dest, ...u256(id)],
+    })),
+    ...(survivorRes.wei > 0n
+      ? [
+          {
+            contractAddress: SURVIVOR,
+            entrypoint: "transfer",
+            calldata: [dest, ...u256(survivorRes.wei)],
+          },
+        ]
+      : []),
+  ];
   const txHash = await executeAndWait(rpcUrl, owner, privateKey, calls);
-  return { count: ids.length, txHash };
+  return { count: ids.length, survivorSent: survivorRes.tokens, txHash };
 }
 
 export async function returnGameNfts(
@@ -754,6 +811,7 @@ export async function withdrawAllAssets(
   games: number;
   strkSent: number;
   dticketsSent: number;
+  survivorSent: number;
   txHash: string;
 }> {
   const dest = await assertValidDestination(rpcUrl, destination);
@@ -766,11 +824,12 @@ export async function withdrawAllAssets(
   const provider = createProvider(rpcUrl);
   const account = new Account({ provider, address: owner, signer: privateKey });
 
-  // Always read fresh on-chain ERC-721 enumerable holdings and DTICKET balance so nothing is missed.
-  const [beastIds, gameIds, dticketRes] = await Promise.all([
+  // Always read fresh on-chain ERC-721 enumerable holdings and ERC-20 token balances so nothing is missed.
+  const [beastIds, gameIds, dticketRes, survivorRes] = await Promise.all([
     fetchHeldBeastTokenIds(rpcUrl, owner),
     fetchAllHeldGameTokenIds(rpcUrl, owner),
     fetchDticketBalance(rpcUrl, owner).catch(() => ({ wei: 0n, tokens: 0, whole: 0 })),
+    fetchSurvivorBalance(rpcUrl, owner).catch(() => ({ wei: 0n, tokens: 0 })),
   ]);
 
   const nftCalls: Call[] = [
@@ -807,12 +866,24 @@ export async function withdrawAllAssets(
         ]
       : [];
 
+  const survivorCalls: Call[] =
+    survivorRes.wei > 0n
+      ? [
+          {
+            contractAddress: SURVIVOR,
+            entrypoint: "transfer",
+            calldata: [dest, ...u256(survivorRes.wei)],
+          },
+        ]
+      : [];
+
   const strkRes = await fetchStrkBalance(rpcUrl, owner);
 
   // Estimate fee with a placeholder STRK transfer so we leave enough STRK for gas.
   const estimateCalls: Call[] = [
     ...nftCalls,
     ...dticketCalls,
+    ...survivorCalls,
     {
       contractAddress: STRK,
       entrypoint: "transfer",
@@ -826,6 +897,7 @@ export async function withdrawAllAssets(
   const finalCalls: Call[] = [
     ...nftCalls,
     ...dticketCalls,
+    ...survivorCalls,
     ...(sendableWei > 0n
       ? [
           {
@@ -844,6 +916,7 @@ export async function withdrawAllAssets(
         games: gameIds.length,
         strkSent: 0,
         dticketsSent: 0,
+        survivorSent: 0,
         txHash: lastTxHash,
       };
     }
@@ -859,6 +932,7 @@ export async function withdrawAllAssets(
     games: gameIds.length,
     strkSent: formatStrkNumber(sendableWei),
     dticketsSent: dticketRes.tokens,
+    survivorSent: survivorRes.tokens,
     txHash: transaction_hash,
   };
 }

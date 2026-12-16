@@ -102,6 +102,9 @@ export function TopBar({
   const walletAttentionParts: string[] = [];
   if (unclaimedBeastsCount > 0) walletAttentionParts.push(`${unclaimedBeastsCount} unclaimed beasts`);
   if (heldBeastsCount > 0) walletAttentionParts.push(`${heldBeastsCount} held beasts to sweep`);
+  if (wallet.connected && wallet.survivorBalance > 0) {
+    walletAttentionParts.push(`${wallet.survivorBalance.toFixed(2)} SURVIVOR to send`);
+  }
   if (survivingReturnsCount > 0) walletAttentionParts.push(`${survivingReturnsCount} surviving games to return`);
   const walletHasAttention = walletAttentionParts.length > 0;
   const walletTitle = walletHasAttention ? `Ready: ${walletAttentionParts.join(" · ")}` : undefined;

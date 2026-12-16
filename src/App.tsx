@@ -30,6 +30,7 @@ import {
   fetchHeldBeastTokenIds,
   fetchLiveGas,
   fetchStrkBalance,
+  fetchSurvivorBalance,
   isAccountDeployed,
   redeemDtickets,
   resolveLootSurvivorGameAccount,
@@ -37,6 +38,7 @@ import {
   scanOwnedGameNfts,
   sendStrkTip,
   sweepAllBeasts,
+  sweepSurvivorTokens,
   verifyDestinationAddress,
   withdrawAllAssets,
 } from "./lib/starknetClient";
@@ -194,7 +196,7 @@ export default function App() {
   const refreshLiveChainState = useCallback(
     async (session: StoredAutomationSession, rpcUrl: string) => {
       try {
-        const [deployed, strkRes, dticketRes, beastIds, allGameIds, scannedGames, destCheck] = await Promise.all([
+        const [deployed, strkRes, dticketRes, survivorRes, beastIds, allGameIds, scannedGames, destCheck] = await Promise.all([
           isAccountDeployed(rpcUrl, session.automationAddress).catch(() => false),
           fetchStrkBalance(rpcUrl, session.automationAddress).catch(() => ({
             wei: 0n,
@@ -204,6 +206,10 @@ export default function App() {
             wei: 0n,
             tokens: 0,
             whole: 0,
+          })),
+          fetchSurvivorBalance(rpcUrl, session.automationAddress).catch(() => ({
+            wei: 0n,
+            tokens: 0,
           })),
           fetchHeldBeastTokenIds(rpcUrl, session.automationAddress).catch(() => [] as bigint[]),
           fetchAllHeldGameTokenIds(rpcUrl, session.automationAddress).catch(() => null),
@@ -273,6 +279,7 @@ export default function App() {
           burnerDeployed: deployed,
           strkBalance: strkRes.strk,
           dticketBalance: dticketRes.tokens,
+          survivorBalance: survivorRes.tokens,
         }));
 
         if (nextStatus !== session.destinationStatus || nextDest !== session.destinationAddress) {
@@ -367,6 +374,7 @@ export default function App() {
           burnerDeployed: false,
           strkBalance: 0,
           dticketBalance: 0,
+          survivorBalance: 0,
           wakeLockEnabled: false,
           backupExported: false,
         });
@@ -481,7 +489,14 @@ export default function App() {
           setLiveBeasts((prev) =>
             prev.map((b) => (b.status === "held" ? { ...b, status: "swept" } : b))
           );
-          showToast(`Auto-swept ${msg.count} beasts to your Loot Survivor account`);
+          if (msg.survivorSent && msg.survivorSent > 0) {
+            setLiveWallet((w) => ({ ...w, survivorBalance: 0 }));
+          }
+          showToast(
+            msg.survivorSent && msg.survivorSent > 0
+              ? `Auto-swept ${msg.count} beasts & ${msg.survivorSent.toFixed(2)} SURVIVOR to your Loot Survivor account`
+              : `Auto-swept ${msg.count} beasts to your Loot Survivor account`
+          );
           break;
         case "dticketsRedeemed":
           setLiveWallet((w) => ({
@@ -753,6 +768,7 @@ export default function App() {
       burnerDeployed: precheckedDeployed ?? false,
       strkBalance: 0,
       dticketBalance: 0,
+      survivorBalance: 0,
       wakeLockEnabled: false,
       backupExported: false,
     });
@@ -1122,29 +1138,69 @@ export default function App() {
 
   const handleSweepBeasts = async () => {
     if (useMockData) {
-      if (heldBeastsCount === 0) return;
+      if (heldBeastsCount === 0 && mockWallet.survivorBalance <= 0) return;
+      const survAmt = mockWallet.survivorBalance;
       setMockBeasts((prev) =>
         prev.map((b) => (b.status === "held" ? { ...b, status: "swept" } : b))
       );
-      showToast(`Preview: Swept ${heldBeastsCount} beasts to destination wallet`);
+      if (survAmt > 0) {
+        setMockWallet((w) => ({ ...w, survivorBalance: 0 }));
+      }
+      showToast(
+        survAmt > 0
+          ? `Preview: Swept ${heldBeastsCount} beasts & ${survAmt.toFixed(2)} SURVIVOR to destination wallet`
+          : `Preview: Swept ${heldBeastsCount} beasts to destination wallet`
+      );
       return;
     }
     if (!storedSession) return;
     setVaultBusy("sweep");
     try {
-      const { count, txHash } = await sweepAllBeasts(
+      const { count, survivorSent, txHash } = await sweepAllBeasts(
         strategy.customRpcUrl,
         storedSession.privateKey,
         storedSession.automationAddress,
         storedSession.destinationAddress
       );
-      showToast(`Swept ${count} beasts in 1 multicall (tx ${txHash.slice(0, 10)}...)`);
+      showToast(
+        survivorSent > 0
+          ? `Swept ${count} beasts & ${survivorSent.toFixed(2)} SURVIVOR in 1 multicall (tx ${txHash.slice(0, 10)}...)`
+          : `Swept ${count} beasts in 1 multicall (tx ${txHash.slice(0, 10)}...)`
+      );
       setLiveBeasts((prev) =>
         prev.map((b) => (b.status === "held" ? { ...b, status: "swept" } : b))
       );
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Beast sweep failed.");
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleSweepSurvivor = async () => {
+    if (useMockData) {
+      const amt = mockWallet.survivorBalance;
+      if (amt <= 0) return;
+      setMockWallet((w) => ({ ...w, survivorBalance: 0 }));
+      showToast(`Preview: Sent ${amt.toFixed(2)} SURVIVOR to destination wallet`);
+      return;
+    }
+    if (!storedSession) return;
+    setVaultBusy("sweep_survivor");
+    try {
+      const { amount, txHash } = await sweepSurvivorTokens(
+        strategy.customRpcUrl,
+        storedSession.privateKey,
+        storedSession.automationAddress,
+        storedSession.destinationAddress
+      );
+      showToast(
+        `Sent ${amount.toFixed(2)} SURVIVOR to your Loot Survivor account (tx ${txHash.slice(0, 10)}...)`
+      );
+      await refreshLiveChainState(storedSession, strategy.customRpcUrl);
+    } catch (err) {
+      showToast(extractErrorMessage(err, "SURVIVOR transfer failed."));
     } finally {
       setVaultBusy(null);
     }
@@ -1236,6 +1292,8 @@ export default function App() {
       showToast(
         `Withdrew ${res.strkSent.toFixed(2)} STRK, ${
           res.dticketsSent > 0 ? `${res.dticketsSent.toFixed(2)} DTICKET, ` : ""
+        }${
+          res.survivorSent > 0 ? `${res.survivorSent.toFixed(2)} SURVIVOR, ` : ""
         }${res.beasts} beasts, ${res.games} games (${res.txHash.slice(0, 10)}...)`
       );
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
@@ -2029,6 +2087,7 @@ export default function App() {
                 onRefreshOnChain={handleRefreshOnChain}
                 onUpdateDestination={handleUpdateDestination}
                 onSweepBeasts={handleSweepBeasts}
+                onSweepSurvivor={handleSweepSurvivor}
                 onReturnAllHeldGames={handleReturnAllHeldGames}
                 onReturnPlayableGames={handleReturnPlayableGames}
                 onReturnAllSurviving={handleReturnAllSurviving}

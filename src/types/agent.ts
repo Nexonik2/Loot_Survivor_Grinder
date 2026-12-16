@@ -250,6 +250,7 @@ export interface WalletProfile {
   burnerDeployed: boolean;
   strkBalance: number;
   dticketBalance: number;
+  survivorBalance: number;
   wakeLockEnabled: boolean;
   backupExported: boolean;
 }

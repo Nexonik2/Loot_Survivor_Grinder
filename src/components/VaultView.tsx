@@ -37,6 +37,7 @@ interface VaultViewProps {
   onRefreshOnChain: () => void;
   onUpdateDestination: (address: string) => void;
   onSweepBeasts: () => void;
+  onSweepSurvivor?: () => void;
   onReturnAllHeldGames: () => void;
   onReturnPlayableGames?: () => void;
   onReturnAllSurviving: () => void;
@@ -73,6 +74,7 @@ export function VaultView({
   onRefreshOnChain,
   onUpdateDestination,
   onSweepBeasts,
+  onSweepSurvivor,
   onReturnAllHeldGames,
   onReturnPlayableGames,
   onReturnAllSurviving,
@@ -555,7 +557,7 @@ export function VaultView({
           {/* Emergency Withdraw All */}
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 rounded-[2px] border border-[#ff4d4d]/35 bg-[#120606] px-4 py-3">
             <span className="text-xs text-[#e2c2c2]">
-              Done grinding? Sweep every remaining STRK, DTICKET, beast, and game NFT back to your destination account.
+              Done grinding? Sweep every remaining STRK, DTICKET, SURVIVOR, beast, and game NFT back to your destination account.
             </span>
             {!withdrawConfirm ? (
               <button
@@ -717,8 +719,43 @@ export function VaultView({
             >
               {busyAction === "sweep"
                 ? "Sweeping Beasts..."
-                : `Sweep ${heldBeastsCount} Beasts Now (1 Multicall)`}
+                : wallet.survivorBalance > 0 && heldBeastsCount > 0
+                  ? `Sweep ${heldBeastsCount} Beasts + ${wallet.survivorBalance.toFixed(2)} SURVIVOR`
+                  : `Sweep ${heldBeastsCount} Beasts Now (1 Multicall)`}
             </button>
+          </div>
+
+          {/* SURVIVOR Token Rewards Card */}
+          <div className="sharp-surface p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-mono-num text-xs font-bold uppercase tracking-[0.16em] text-[#80ff00]">
+                SURVIVOR REWARDS
+              </h3>
+              <span
+                className={`font-mono-num text-xs font-bold ${
+                  wallet.survivorBalance > 0 ? "text-[#80ff00]" : "text-[#8a9488]"
+                }`}
+              >
+                {loadingChain && wallet.survivorBalance === 0
+                  ? "Fetching..."
+                  : `${wallet.survivorBalance.toFixed(2)} SURVIVOR`}
+              </span>
+            </div>
+            <p className="text-xs text-[#98a296]">
+              Earned automatically when claiming Beast Mode captures. Included in beast sweeps and Withdraw All.
+            </p>
+            {wallet.survivorBalance > 0 && onSweepSurvivor && (
+              <button
+                type="button"
+                onClick={onSweepSurvivor}
+                disabled={!destReady || Boolean(busyAction)}
+                className={`${BTN_SM_HIGHLIGHT} w-full`}
+              >
+                {busyAction === "sweep_survivor"
+                  ? "Sending SURVIVOR..."
+                  : `Send ${wallet.survivorBalance.toFixed(2)} SURVIVOR to Account`}
+              </button>
+            )}
           </div>
 
           {/* Surviving Runs Ready to Return */}

@@ -90,7 +90,7 @@ export type RunnerWorkerEvent =
   | { type: "gas"; gas: GasTelemetry }
   | { type: "runComplete"; run: RunRecord; finishedRawId: string }
   | { type: "beastCaptured"; beasts: BeastRecord[] }
-  | { type: "beastsSwept"; count: number; txHash: string }
+  | { type: "beastsSwept"; count: number; survivorSent?: number; txHash: string }
   | {
       type: "dticketsRedeemed";
       count: number;
@@ -1023,7 +1023,12 @@ export class LiveRunner {
                     params.automationAddress,
                     params.destinationAddress
                   );
-                  this.emit({ type: "beastsSwept", count: swept.count, txHash: swept.txHash });
+                  this.emit({
+                    type: "beastsSwept",
+                    count: swept.count,
+                    survivorSent: swept.survivorSent,
+                    txHash: swept.txHash,
+                  });
                 } catch (err) {
                   this.emit({
                     type: "status",
