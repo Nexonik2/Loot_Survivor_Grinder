@@ -2,11 +2,14 @@ import { Menu, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { GAS_PRESETS } from "../data/mockState";
 import { icon } from "../lib/art";
+import type { SiteTheme } from "../lib/theme";
 import type { GasTelemetry, NavTab, WalletProfile } from "../types/agent";
+import { HeaderChristmasLights, PixelSnowCap } from "./FestiveDecor";
 import { shortAddr } from "./ui/Badges";
 
 interface TopBarProps {
   activeTab: NavTab;
+  theme: SiteTheme;
   onSelectTab: (tab: NavTab) => void;
   activeSeatsCount: number;
   heldBeastsCount: number;
@@ -27,6 +30,7 @@ interface TopBarProps {
 
 export function TopBar({
   activeTab,
+  theme,
   onSelectTab,
   activeSeatsCount,
   heldBeastsCount,
@@ -391,12 +395,13 @@ export function TopBar({
           <button
             type="button"
             onClick={onOpenWalletModal}
-            className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-[2px] px-2.5 sm:px-3.5 py-1.5 font-mono-num text-[11px] sm:text-xs font-bold tracking-wide whitespace-nowrap transition-colors cursor-pointer ${
+            className={`relative inline-flex items-center gap-1.5 sm:gap-2 rounded-[2px] px-2.5 sm:px-3.5 py-1.5 font-mono-num text-[11px] sm:text-xs font-bold tracking-wide whitespace-nowrap transition-colors cursor-pointer ${
               wallet.connected
                 ? "border border-[#2b4228] bg-[#0b120b] text-[#f4f7f3] hover:border-[#80ff00] hover:text-[#80ff00]"
                 : "bg-[#80ff00] text-black hover:bg-[#9aff33]"
             }`}
           >
+            {theme === "christmas" && <PixelSnowCap variant="button-sm" />}
             {wallet.connected ? (
               <>
                 <span className="h-1.5 w-1.5 bg-[#80ff00]" />
@@ -488,6 +493,7 @@ export function TopBar({
           </div>
         </div>
       )}
+      {theme === "christmas" && <HeaderChristmasLights />}
     </header>
   );
 }

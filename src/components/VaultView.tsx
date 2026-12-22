@@ -1,8 +1,10 @@
 import { Check, ChevronDown, ChevronUp, Copy, Heart, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DEV_TIP_ADDRESS, gameKey } from "../lib/contracts";
+import { SITE_THEMES, type SiteTheme } from "../lib/theme";
 import type { OwnedGameToken, SurvivingRunToken, WalletProfile } from "../types/agent";
 import { DticketRedeemCard } from "./DticketRedeemCard";
+import { PixelSnowCap } from "./FestiveDecor";
 import { SetupChecklist } from "./SetupChecklist";
 import { DungeonBadge, shortAddr } from "./ui/Badges";
 import {
@@ -17,6 +19,8 @@ import {
 } from "./ui/styles";
 
 interface VaultViewProps {
+  theme: SiteTheme;
+  onChangeTheme: (theme: SiteTheme) => void;
   wallet: WalletProfile;
   useMockData: boolean;
   strkFloor: number;
@@ -54,6 +58,8 @@ interface VaultViewProps {
 }
 
 export function VaultView({
+  theme,
+  onChangeTheme,
   wallet,
   useMockData,
   strkFloor,
@@ -253,7 +259,10 @@ export function VaultView({
       {/* Identity & Funding Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Automation Deposit & Balances Card */}
-        <div className="sharp-surface lg:col-span-7 p-4 sm:p-5 space-y-5">
+        <div className="sharp-surface relative lg:col-span-7 p-4 sm:p-5 space-y-5">
+          {theme === "christmas" && (
+            <PixelSnowCap variant="wide" alignClass="left-5" />
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-mono-num text-xs font-bold uppercase tracking-[0.16em] text-[#80ff00]">
               STARKNET AUTOMATION ADDRESS
@@ -683,7 +692,8 @@ export function VaultView({
           )}
 
           {/* Batch Beast Sweep Card */}
-          <div className="sharp-surface p-4 sm:p-5 space-y-4">
+          <div className="sharp-surface relative p-4 sm:p-5 space-y-4">
+            {theme === "christmas" && <PixelSnowCap variant="corner-left" />}
             <div className="flex items-center justify-between">
               <h3 className="font-mono-num text-xs font-bold uppercase tracking-[0.16em] text-[#80ff00]">
                 COLLECTED BEASTS (BATCH SWEEP)
@@ -820,6 +830,34 @@ export function VaultView({
                 ? "Refreshing On-Chain State..."
                 : "Refresh On-Chain Balances"}
             </button>
+          </div>
+
+          {/* Site Theme Selector */}
+          <div className="sharp-surface relative p-4 sm:p-5 space-y-3">
+            {theme === "christmas" && <PixelSnowCap variant="short" />}
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-mono-num text-xs font-bold uppercase tracking-[0.16em] text-[#80ff00]">
+                SITE THEME
+              </h3>
+              <span className="font-mono-num text-[10px] uppercase tracking-wider text-[#7a8478]">
+                SEASONAL
+              </span>
+            </div>
+            <p className="text-xs text-[#98a296]">
+              {SITE_THEMES.find((t) => t.id === theme)?.description}
+            </p>
+            <select
+              aria-label="Site theme"
+              value={theme}
+              onChange={(e) => onChangeTheme(e.target.value as SiteTheme)}
+              className="w-full rounded-[2px] border border-[#223320] bg-black px-3 py-2 font-mono-num text-xs text-[#f4f7f3] focus:border-[#80ff00] focus:outline-none cursor-pointer"
+            >
+              {SITE_THEMES.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
       </div>

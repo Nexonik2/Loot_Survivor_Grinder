@@ -1,16 +1,19 @@
 import { X } from "lucide-react";
 import { useMemo, useState } from "react";
+import type { SiteTheme } from "../lib/theme";
 import type { BeastTier, DungeonMode, RunRecord } from "../types/agent";
+import { PixelSnowCap } from "./FestiveDecor";
 import { DungeonBadge, MissionBadge, shortAddr, TierBadge } from "./ui/Badges";
 import { BTN_SM_SECONDARY, INPUT_SHARP } from "./ui/styles";
 
 interface AnalyticsViewProps {
+  theme: SiteTheme;
   runs: RunRecord[];
   loading?: boolean;
   onGoToBeasts?: () => void;
 }
 
-export function AnalyticsView({ runs, loading = false, onGoToBeasts }: AnalyticsViewProps) {
+export function AnalyticsView({ theme, runs, loading = false, onGoToBeasts }: AnalyticsViewProps) {
   const [search, setSearch] = useState("");
   const [dungeonFilter, setDungeonFilter] = useState<"all" | DungeonMode>("all");
   const [outcomeFilter, setOutcomeFilter] = useState<"all" | "died" | "returned">("all");
@@ -114,7 +117,10 @@ export function AnalyticsView({ runs, loading = false, onGoToBeasts }: Analytics
       </div>
 
       {/* Tier Distribution Bar Chart */}
-      <div className="sharp-surface p-4 sm:p-5 space-y-4">
+      <div className="sharp-surface relative p-4 sm:p-5 space-y-4">
+        {theme === "christmas" && (
+          <PixelSnowCap variant="medium" alignClass="left-6" />
+        )}
         <div className="flex flex-wrap items-center justify-between gap-1">
           <h2 className="font-mono-num text-xs font-bold uppercase tracking-[0.16em] text-[#80ff00]">
             CLAIMED BEASTS BY TIER
@@ -151,7 +157,10 @@ export function AnalyticsView({ runs, loading = false, onGoToBeasts }: Analytics
       </div>
 
       {/* Run History Table (desktop) & Card List (mobile) */}
-      <div className="sharp-surface overflow-hidden">
+      <div className="sharp-surface relative">
+        {theme === "christmas" && (
+          <PixelSnowCap variant="ledge-right" alignClass="right-6" />
+        )}
         <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-2.5 sm:gap-3 border-b border-[#182218] p-3.5 sm:p-4">
           <div className="w-full sm:flex-1 sm:min-w-[200px] sm:max-w-sm">
             <input

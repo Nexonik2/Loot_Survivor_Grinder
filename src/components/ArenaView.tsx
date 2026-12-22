@@ -2,6 +2,7 @@ import { Minus, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Square, X } fro
 import { useEffect, useState } from "react";
 import { animatedBeastArt, beastArt, icon, lootArt } from "../lib/art";
 import { gameKey } from "../lib/contracts";
+import type { SiteTheme } from "../lib/theme";
 import type {
   DungeonMode,
   MissionType,
@@ -9,6 +10,7 @@ import type {
   SeatState,
   StrategyConfig,
 } from "../types/agent";
+import { PixelSnowCap } from "./FestiveDecor";
 import { SetupChecklist } from "./SetupChecklist";
 import { DungeonBadge, MissionBadge, SeatStatusPill, TierBadge } from "./ui/Badges";
 import {
@@ -90,6 +92,7 @@ function GameTitle({
 }
 
 interface ArenaViewProps {
+  theme: SiteTheme;
   seats: SeatState[];
   ownedGames: OwnedGameToken[];
   strategy: StrategyConfig;
@@ -139,6 +142,7 @@ interface ArenaViewProps {
 }
 
 interface AutomationSchedulerProps {
+  theme: SiteTheme;
   ownedGames: OwnedGameToken[];
   seats: SeatState[];
   strategy: StrategyConfig;
@@ -175,6 +179,7 @@ interface AutomationSchedulerProps {
 }
 
 function AutomationScheduler({
+  theme,
   ownedGames,
   seats,
   strategy,
@@ -348,7 +353,8 @@ function AutomationScheduler({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
       {/* 01: Anchored Wallet Games Inventory */}
-      <section className="rounded-[2px] border border-[#182218] bg-[#050805] lg:col-span-5 p-4 sm:p-5 flex flex-col justify-between space-y-4">
+      <section className="relative rounded-[2px] border border-[#182218] bg-[#050805] lg:col-span-5 p-4 sm:p-5 flex flex-col justify-between space-y-4">
+        {theme === "christmas" && <PixelSnowCap variant="corner-left" />}
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-baseline gap-2.5">
@@ -584,7 +590,8 @@ function AutomationScheduler({
       </section>
 
       {/* 02: Primary Hero Schedule Cockpit */}
-      <section className="sharp-surface lg:col-span-7 p-4 sm:p-5 flex flex-col justify-between space-y-5">
+      <section className="sharp-surface relative lg:col-span-7 p-4 sm:p-5 flex flex-col justify-between space-y-5">
+        {theme === "christmas" && <PixelSnowCap variant="ledge-right" />}
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-baseline gap-2.5">
@@ -829,6 +836,7 @@ function AutomationScheduler({
 }
 
 export function ArenaView({
+  theme,
   seats,
   ownedGames,
   strategy,
@@ -945,6 +953,7 @@ export function ArenaView({
         )}
 
         <AutomationScheduler
+          theme={theme}
           ownedGames={ownedGames}
           seats={seats}
           strategy={strategy}
@@ -986,7 +995,17 @@ export function ArenaView({
   return (
     <div className="space-y-5">
       {/* Top Mission Control Strip */}
-      <div className="sharp-surface p-4 sm:p-5">
+      <div className="sharp-surface relative p-4 sm:p-5">
+        {theme === "christmas" && (
+          <>
+            <PixelSnowCap variant="wide" alignClass="left-5" />
+            <PixelSnowCap
+              variant="short"
+              alignClass="right-5"
+              className="hidden sm:block"
+            />
+          </>
+        )}
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6 flex-1">
             <div>
@@ -1386,6 +1405,7 @@ export function ArenaView({
 
         {showQueueWhileRunning && (
           <AutomationScheduler
+            theme={theme}
             ownedGames={ownedGames}
             seats={seats}
             strategy={strategy}

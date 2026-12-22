@@ -1,7 +1,15 @@
 import { beastArt, icon, lootArt } from "../lib/art";
+import type { SiteTheme } from "../lib/theme";
 import type { NavTab, WalletProfile } from "../types/agent";
+import {
+  PixelSnowCap,
+  SurtrGroundSnowBack,
+  SurtrGroundSnowFront,
+  SurtrSantaHat,
+} from "./FestiveDecor";
 
 interface HomeViewProps {
+  theme: SiteTheme;
   wallet: WalletProfile;
   activeSeatsCount: number;
   ownedGamesCount: number;
@@ -22,6 +30,7 @@ const BTN_SECONDARY =
   "inline-flex items-center justify-center rounded-[2px] border border-[#2a4026] bg-gradient-to-b from-[#111a10] to-[#080c08] px-5 py-2.5 font-mono-num text-xs font-semibold uppercase tracking-wider text-[#eef3ed] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:border-[#80ff00] hover:text-[#80ff00] transition-all cursor-pointer";
 
 export function HomeView({
+  theme,
   wallet,
   activeSeatsCount,
   ownedGamesCount,
@@ -110,11 +119,20 @@ export function HomeView({
         >
           <div className="relative translate-x-[6%] lg:translate-x-[4%]">
             <div className="absolute inset-8 rounded-full bg-[#80ff00]/10 blur-[110px]" />
+            {theme === "christmas" && (
+              <SurtrGroundSnowBack className="pointer-events-none absolute inset-0 h-full w-full opacity-75 lg:opacity-85 select-none" />
+            )}
             <img
               src={beastArt("Surtr", "lootBag")}
               alt=""
               className="relative h-[384px] w-[384px] lg:h-[512px] lg:w-[512px] -scale-x-100 object-contain pixel-art opacity-75 lg:opacity-90 select-none"
             />
+            {theme === "christmas" && (
+              <>
+                <SurtrGroundSnowFront className="pointer-events-none absolute inset-0 h-full w-full opacity-80 lg:opacity-90 select-none" />
+                <SurtrSantaHat className="pointer-events-none absolute inset-0 h-full w-full opacity-80 lg:opacity-95 select-none" />
+              </>
+            )}
           </div>
         </div>
         <div
@@ -208,10 +226,11 @@ export function HomeView({
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Mode Card 1: Beast Farming (static 256x256 Gashadokuro backdrop) */}
-            <div className="sharp-surface-hover group relative overflow-hidden p-5 sm:p-8 flex flex-col justify-between sm:min-h-[330px]">
+            <div className="sharp-surface-hover group relative p-5 sm:p-8 flex flex-col justify-between sm:min-h-[330px]">
+              {theme === "christmas" && <PixelSnowCap variant="wide" />}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 overflow-hidden"
+                className="pointer-events-none absolute inset-0 overflow-hidden rounded-[2px]"
               >
                 <div className="absolute -top-20 -right-20 h-64 w-64 rounded-full bg-[#80ff00]/8 blur-[80px] group-hover:bg-[#80ff00]/14 transition-colors" />
                 <img
@@ -252,10 +271,16 @@ export function HomeView({
             </div>
 
             {/* Mode Card 2: Leveling Skip (256x256 Katana pixel backdrop at exact 1x) */}
-            <div className="sharp-surface-hover group relative overflow-hidden p-5 sm:p-8 flex flex-col justify-between sm:min-h-[330px]">
+            <div className="sharp-surface-hover group relative p-5 sm:p-8 flex flex-col justify-between sm:min-h-[330px]">
+              {theme === "christmas" && (
+                <>
+                  <PixelSnowCap variant="medium" />
+                  <PixelSnowCap variant="short" />
+                </>
+              )}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 overflow-hidden"
+                className="pointer-events-none absolute inset-0 overflow-hidden rounded-[2px]"
               >
                 <div className="absolute -top-20 -right-20 h-64 w-64 rounded-full bg-[#80ff00]/8 blur-[80px] group-hover:bg-[#80ff00]/14 transition-colors" />
                 <img
@@ -359,8 +384,14 @@ export function HomeView({
             ].map((item) => (
               <div
                 key={item.step}
-                className="sharp-surface-hover flex flex-col justify-between p-5 sm:p-6 space-y-5 sm:space-y-6"
+                className="sharp-surface-hover relative flex flex-col justify-between p-5 sm:p-6 space-y-5 sm:space-y-6"
               >
+                {theme === "christmas" && item.step === "01" && (
+                  <PixelSnowCap variant="corner-left" alignClass="left-4" />
+                )}
+                {theme === "christmas" && item.step === "03" && (
+                  <PixelSnowCap variant="short" alignClass="right-4" />
+                )}
                 <div className="space-y-2.5">
                   <div className="font-mono-num text-xs font-bold text-[#80ff00]">
                     STEP {item.step}
@@ -395,7 +426,10 @@ export function HomeView({
             </h2>
           </div>
 
-          <div className="sharp-surface divide-y divide-[#172316]">
+          <div className="sharp-surface relative divide-y divide-[#172316]">
+            {theme === "christmas" && (
+              <PixelSnowCap variant="ledge-right" alignClass="right-6" />
+            )}
             {sections.map((sec) => (
               <div
                 key={sec.tab}

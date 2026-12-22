@@ -1,6 +1,7 @@
 import { Info, Minus, Plus, RotateCcw, Settings2, X } from "lucide-react";
 import { useState } from "react";
 import { DUNGEON_META, GAS_PRESETS, RISK_PROFILE_PRESETS } from "../data/mockState";
+import type { SiteTheme } from "../lib/theme";
 import type {
   DungeonMode,
   GasTelemetry,
@@ -10,9 +11,11 @@ import type {
   RiskProfileId,
   StrategyConfig,
 } from "../types/agent";
+import { PixelSnowCap } from "./FestiveDecor";
 import { BTN_HIGHLIGHT, BTN_PRIMARY, INPUT_SHARP } from "./ui/styles";
 
 interface MissionViewProps {
+  theme: SiteTheme;
   strategy: StrategyConfig;
   gas: GasTelemetry;
   gasLoading?: boolean;
@@ -361,6 +364,7 @@ function ModePolicyHeaderAndControls({
 }
 
 export function MissionView({
+  theme,
   strategy,
   gas,
   gasLoading = false,
@@ -452,7 +456,10 @@ export function MissionView({
         {/* Side-by-Side Mode Cards */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
           {/* Card A: Beast Farming */}
-          <div className="sharp-surface p-4 sm:p-5 flex flex-col justify-between space-y-4">
+          <div className="sharp-surface relative p-4 sm:p-5 flex flex-col justify-between space-y-4">
+            {theme === "christmas" && (
+              <PixelSnowCap variant="medium" alignClass="left-5" />
+            )}
             <ModePolicyHeaderAndControls
               dungeon={selectedDungeon}
               mode="beast_farm"
@@ -504,7 +511,10 @@ export function MissionView({
           </div>
 
           {/* Card B: Leveling Skip */}
-          <div className="sharp-surface p-4 sm:p-5 flex flex-col justify-between space-y-4">
+          <div className="sharp-surface relative p-4 sm:p-5 flex flex-col justify-between space-y-4">
+            {theme === "christmas" && (
+              <PixelSnowCap variant="short" alignClass="right-5" />
+            )}
             <ModePolicyHeaderAndControls
               dungeon={selectedDungeon}
               mode="level_grind"
@@ -582,7 +592,10 @@ export function MissionView({
       </section>
 
       {/* 02 // Gas Protection, Limits & RPC */}
-      <section id="gas-protection" className="sharp-surface p-4 sm:p-5 space-y-4 scroll-mt-20">
+      <section id="gas-protection" className="sharp-surface relative p-4 sm:p-5 space-y-4 scroll-mt-20">
+        {theme === "christmas" && (
+          <PixelSnowCap variant="ledge-right" alignClass="right-6" />
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-2.5">
             <span className="font-mono-num text-xs font-bold text-[#80ff00]">02</span>

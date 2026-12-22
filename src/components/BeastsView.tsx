@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 import { beastArt } from "../lib/art";
+import type { SiteTheme } from "../lib/theme";
 import type {
   BeastRecord,
   BeastTier,
   DungeonMode,
   PendingClaimGame,
 } from "../types/agent";
+import { PixelSnowCap } from "./FestiveDecor";
 import { DungeonBadge, TierBadge } from "./ui/Badges";
 import {
   BTN_HIGHLIGHT,
@@ -24,6 +26,7 @@ const TIER_TEXT_COLOR: Record<BeastTier, string> = {
 };
 
 interface BeastsViewProps {
+  theme: SiteTheme;
   beasts: BeastRecord[];
   beastBatchSize: number;
   onChainHeldCount?: number;
@@ -40,6 +43,7 @@ interface BeastsViewProps {
 }
 
 export function BeastsView({
+  theme,
   beasts,
   beastBatchSize,
   onChainHeldCount = 0,
@@ -91,10 +95,13 @@ export function BeastsView({
       {/* Outstanding Unclaimed Beasts Recovery Panel */}
       {(walletConnected || pendingClaims.length > 0) && (
         <div
-          className={`sharp-surface p-4 sm:p-5 space-y-4 ${
+          className={`sharp-surface relative p-4 sm:p-5 space-y-4 ${
             pendingClaims.length > 0 ? "border-amber-400/55" : ""
           }`}
         >
+          {theme === "christmas" && (
+            <PixelSnowCap variant="short" alignClass="right-5" />
+          )}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
@@ -256,7 +263,8 @@ export function BeastsView({
       )}
 
       {/* Top Tier Summary + Batch Sweep */}
-      <div className="sharp-surface p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="sharp-surface relative p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        {theme === "christmas" && <PixelSnowCap variant="ledge-right" />}
         <div className="grid grid-cols-5 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
           {([1, 2, 3, 4, 5] as BeastTier[]).map((tier) => (
             <button
@@ -370,7 +378,10 @@ export function BeastsView({
 
       {/* Trophy Grid */}
       {filtered.length === 0 ? (
-        <div className="sharp-surface py-16 px-4 text-center text-sm text-[#8a9488]">
+        <div className="sharp-surface relative py-16 px-4 text-center text-sm text-[#8a9488]">
+          {theme === "christmas" && (
+            <PixelSnowCap variant="corner-left" alignClass="left-6" />
+          )}
           {beasts.length === 0 ? (
             loadingChain || scanningClaims ? (
               <span className="font-mono-num text-xs text-[#80ff00] animate-pulse">

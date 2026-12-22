@@ -230,3 +230,52 @@ input[type="number"] {
   -moz-appearance: textfield;
   appearance: textfield;
 }
+
+/* Seasonal Christmas string lights */
+@keyframes xmas-blink {
+  0%,
+  10% {
+    opacity: 0.3;
+    filter: brightness(0.62);
+  }
+  16%,
+  48% {
+    opacity: 1;
+    filter: brightness(1.18) drop-shadow(0 0 4px var(--bulb-glow));
+  }
+  56%,
+  100% {
+    opacity: 0.3;
+    filter: brightness(0.62);
+  }
+}
+
+.xmas-bulb {
+  animation-name: xmas-blink;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.xmas-bulb-1 {
+  --bulb-glow: rgba(255, 59, 59, 0.9);
+}
+
+.xmas-bulb-2 {
+  --bulb-glow: rgba(128, 255, 0, 0.9);
+}
+
+.xmas-bulb-3 {
+  --bulb-glow: rgba(255, 208, 54, 0.9);
+}
+
+.xmas-bulb-4 {
+  --bulb-glow: rgba(56, 189, 248, 0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xmas-bulb {
+    animation-name: none;
+    opacity: 1;
+    filter: drop-shadow(0 0 3px var(--bulb-glow));
+  }
+}

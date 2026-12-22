@@ -60,6 +60,12 @@ import type {
 } from "./lib/liveRunner";
 import { WakeLockController } from "./lib/wakeLock";
 import {
+  SITE_THEMES,
+  loadSiteTheme,
+  saveSiteTheme,
+  type SiteTheme,
+} from "./lib/theme";
+import {
   clearSession,
   decryptSessionBackup,
   encryptSessionBackup,
@@ -91,6 +97,7 @@ import type {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("home");
+  const [theme, setTheme] = useState<SiteTheme>(() => loadSiteTheme());
   const [useMockData, setUseMockData] = useState(false);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [walletModalBusy, setWalletModalBusy] = useState<string | null>(null);
@@ -192,6 +199,16 @@ export default function App() {
       setToast((prev) => (prev === msg ? null : prev));
     }, 3600);
   }, []);
+
+  const handleChangeTheme = useCallback(
+    (next: SiteTheme) => {
+      setTheme(next);
+      saveSiteTheme(next);
+      const label = SITE_THEMES.find((t) => t.id === next)?.label ?? next;
+      showToast(`Theme set to ${label}`);
+    },
+    [showToast]
+  );
 
   const refreshLiveChainState = useCallback(
     async (session: StoredAutomationSession, rpcUrl: string) => {
@@ -1877,9 +1894,13 @@ export default function App() {
   const isGasLoading = !useMockData && !gasLoaded;
 
   return (
-    <div className="min-h-screen w-full bg-black text-[#f4f7f3] flex flex-col">
+    <div
+      data-theme={theme}
+      className="min-h-screen w-full bg-black text-[#f4f7f3] flex flex-col"
+    >
       <TopBar
         activeTab={activeTab}
+        theme={theme}
         onSelectTab={setActiveTab}
         activeSeatsCount={activeSeatsCount}
         heldBeastsCount={heldBeastsCount}
@@ -1919,6 +1940,7 @@ export default function App() {
       <main className="flex-1 w-full overflow-x-clip">
         {activeTab === "home" ? (
           <HomeView
+            theme={theme}
             wallet={wallet}
             activeSeatsCount={activeSeatsCount}
             ownedGamesCount={ownedGames.length}
@@ -1932,7 +1954,13 @@ export default function App() {
             }}
           />
         ) : (
-          <div className="mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
+          <div
+            className={`mx-auto max-w-[1440px] px-3 sm:px-6 lg:px-8 ${
+              theme === "christmas"
+                ? "pt-8 pb-4 sm:pt-9 sm:pb-6"
+                : "py-4 sm:py-6"
+            }`}
+          >
             {activeTab === "arena" && (() => {
               const activeKeys = new Set(seats.map((s) => gameKey(s)));
               const pendingCount = ownedGames.filter(
@@ -1965,6 +1993,7 @@ export default function App() {
                     );
               return (
               <ArenaView
+                theme={theme}
                 seats={seats}
                 ownedGames={ownedGames}
                 strategy={strategy}
@@ -2045,6 +2074,7 @@ export default function App() {
 
             {activeTab === "mission" && (
               <MissionView
+                theme={theme}
                 strategy={strategy}
                 gas={gas}
                 gasLoading={isGasLoading}
@@ -2063,6 +2093,8 @@ export default function App() {
 
             {activeTab === "vault" && (
               <VaultView
+                theme={theme}
+                onChangeTheme={handleChangeTheme}
                 wallet={wallet}
                 useMockData={useMockData}
                 strkFloor={strategy.strkFloor}
@@ -2109,6 +2141,7 @@ export default function App() {
 
             {activeTab === "beasts" && (
               <BeastsView
+                theme={theme}
                 beasts={beasts}
                 beastBatchSize={strategy.beastBatchSize}
                 onChainHeldCount={heldBeastsCount}
@@ -2127,6 +2160,7 @@ export default function App() {
 
             {activeTab === "analytics" && (
               <AnalyticsView
+                theme={theme}
                 runs={runs}
                 loading={isHistoryLoading}
                 onGoToBeasts={() => setActiveTab("beasts")}
