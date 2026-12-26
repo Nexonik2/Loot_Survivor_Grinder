@@ -14,10 +14,12 @@ import {
   dungeonOf,
   formatStrkNumber,
   GAME_CORE,
+  GAME_CORE_DEPLOY_BLOCK,
   hex,
   LS_SESSION_ACCOUNT_CLASS,
   LS_SESSION_ACCOUNT_SALT,
   MAX_REDEEM_PER_TX,
+  mintedBlockOf,
   normalizeStarknetAddress,
   ONE_DTICKET,
   ONE_STRK,
@@ -28,6 +30,7 @@ import {
   SURVIVOR,
   u256,
 } from "./contracts";
+import { loadHistory, loadScanCache, mergeScanCache } from "./walletStorage";
 
 const ACTION_COMMITTED = hash.getSelectorFromName("ActionCommitted");
 const TRANSFER_EVENT = hash.getSelectorFromName("Transfer");
@@ -36,6 +39,27 @@ const INCLUSION_TIMEOUT_MS = 180_000;
 const POLL_MS = 3_000;
 
 const inFlightGameTokenScans = new Map<string, Promise<string[]>>();
+
+export function isDefaultPublicRpc(rpcUrl: string): boolean {
+  const trimmed = (rpcUrl || "").trim().toLowerCase();
+  return !trimmed || trimmed.includes("publicnode.com");
+}
+
+function isRateLimitError(err: unknown): boolean {
+  const obj =
+    typeof err === "object" && err !== null ? (err as Record<string, unknown>) : null;
+  const baseError =
+    obj && typeof obj.baseError === "object" && obj.baseError !== null
+      ? (obj.baseError as Record<string, unknown>)
+      : null;
+  const code = typeof baseError?.code === "number" ? baseError.code : undefined;
+  if (code === -32005 || code === 429) return true;
+  const text = [
+    err instanceof Error ? err.message : String(err),
+    typeof baseError?.message === "string" ? baseError.message : "",
+  ].join(" ");
+  return /(\b429\b|-32005|rate[- ]?limit|too many requests)/i.test(text);
+}
 
 function isTransientRpcError(err: unknown): boolean {
   const obj =
@@ -57,10 +81,16 @@ function isTransientRpcError(err: unknown): boolean {
   ) {
     return false;
   }
-  if (code === 63 || code === -32000 || code === -32603 || code === 429) {
+  if (
+    code === 63 ||
+    code === -32000 ||
+    code === -32005 ||
+    code === -32603 ||
+    code === 429
+  ) {
     return true;
   }
-  return /(\b429\b|too many requests|rate[- ]?limit|failed to fetch|networkerror|load failed|\b502\b|\b503\b|\b504\b|timed?\s*out|econnreset|socket hang up|unexpected error|block not found)/i.test(
+  return /(\b429\b|-32005|too many requests|rate[- ]?limit|failed to fetch|networkerror|load failed|\b502\b|\b503\b|\b504\b|timed?\s*out|econnreset|socket hang up|unexpected error|block not found)/i.test(
     text
   );
 }
@@ -96,9 +126,12 @@ async function withRpcRetry<T>(
       if (attempt >= attempts - 1 || !isTransientRpcError(err)) {
         throw err;
       }
+      const effectiveBase = isRateLimitError(err)
+        ? Math.max(baseDelayMs, 750)
+        : baseDelayMs;
       const jitter = Math.floor(Math.random() * 150);
       await new Promise((r) =>
-        setTimeout(r, baseDelayMs * 2 ** attempt + jitter)
+        setTimeout(r, effectiveBase * 2 ** attempt + jitter)
       );
     }
   }
@@ -435,6 +468,97 @@ export async function fetchHeldBeastTokenIds(
   }
 }
 
+async function enumerateGamesViaTransferEvents(
+  provider: RpcProvider,
+  ownerNorm: string,
+  fromBlock: number,
+  seedHeldIds?: string[]
+): Promise<{ ids: string[]; maxEventBlock: number }> {
+  let maxEventBlock = fromBlock;
+
+  const fetchPages = async (keys: string[][]) => {
+    const out: Array<{
+      keys?: string[];
+      block_number?: number;
+      transaction_index?: number;
+      event_index?: number;
+    }> = [];
+    for (
+      let token: string | undefined, first = true;
+      first || token;
+      first = false
+    ) {
+      const page = await withRpcRetry(() =>
+        provider.getEvents({
+          address: GAME_CORE,
+          keys,
+          from_block: { block_number: fromBlock },
+          to_block: "latest",
+          chunk_size: 1000,
+          continuation_token: token,
+        })
+      );
+      for (const ev of page.events) {
+        if (typeof ev.block_number === "number" && ev.block_number > maxEventBlock) {
+          maxEventBlock = ev.block_number;
+        }
+        out.push(ev);
+      }
+      token = page.continuation_token;
+    }
+    return out;
+  };
+
+  const [inEvents, outEvents] = await Promise.all([
+    fetchPages([[TRANSFER_EVENT], [], [ownerNorm]]),
+    fetchPages([[TRANSFER_EVENT], [ownerNorm]]),
+  ]);
+
+  const lastOp = new Map<string, { order: bigint; dir: 1 | -1 }>();
+  if (seedHeldIds) {
+    for (const raw of seedHeldIds) {
+      const normId = normalizeStarknetAddress(raw);
+      if (normId) lastOp.set(normId, { order: -1n, dir: 1 });
+    }
+  }
+
+  const record = (
+    ev: {
+      keys?: string[];
+      block_number?: number;
+      transaction_index?: number;
+      event_index?: number;
+    },
+    dir: 1 | -1
+  ) => {
+    if (!ev.keys || ev.keys.length < 4) return;
+    try {
+      const low = BigInt(ev.keys[3]);
+      const high = BigInt(ev.keys[4] ?? "0x0");
+      const id = "0x" + (low + (high << 128n)).toString(16).padStart(64, "0");
+      const order =
+        BigInt(ev.block_number ?? 0) * 1_000_000n +
+        BigInt(ev.transaction_index ?? 0) * 1_000n +
+        BigInt(ev.event_index ?? 0);
+      const prev = lastOp.get(id);
+      if (!prev || order >= prev.order) {
+        lastOp.set(id, { order, dir });
+      }
+    } catch {
+      // Skip malformed event key
+    }
+  };
+
+  for (const ev of inEvents) record(ev, 1);
+  for (const ev of outEvents) record(ev, -1);
+
+  const ids: string[] = [];
+  for (const [id, state] of lastOp) {
+    if (state.dir === 1) ids.push(id);
+  }
+  return { ids, maxEventBlock };
+}
+
 export async function fetchAllHeldGameTokenIds(
   rpcUrl: string,
   owner: string
@@ -447,51 +571,119 @@ export async function fetchAllHeldGameTokenIds(
 
   const task = (async (): Promise<string[]> => {
     const provider = createProvider(rpcUrl);
-    const CHUNK = 4;
+    const countRes = await withRpcRetry(() =>
+      provider.callContract({
+        contractAddress: GAME_CORE,
+        entrypoint: "balance_of",
+        calldata: [norm],
+      })
+    );
+    const count = Number(BigInt(countRes[0] ?? 0));
+    if (count <= 0) {
+      await mergeScanCache(norm, { heldGameIds: [] });
+      return [];
+    }
 
-    const enumerate = async (): Promise<string[]> => {
-      const countRes = await withRpcRetry(() =>
-        provider.callContract({
-          contractAddress: GAME_CORE,
-          entrypoint: "balance_of",
-          calldata: [norm],
-        })
-      );
-      const count = Number(BigInt(countRes[0] ?? 0));
-      if (count <= 0) return [];
-
-      const ids: string[] = [];
-      for (let start = 0; start < count; start += CHUNK) {
-        const batch = Array.from(
-          { length: Math.min(CHUNK, count - start) },
-          (_, k) => start + k
-        );
-        const results = await Promise.all(
-          batch.map((idx) =>
-            withRpcRetry(() =>
-              provider.callContract({
-                contractAddress: GAME_CORE,
-                entrypoint: "token_of_owner_by_index",
-                calldata: [norm, hex(BigInt(idx)), "0x0"],
-              })
+    const enumerateByIndex = async (): Promise<string[]> => {
+      const CHUNK = 4;
+      const run = async (targetCount: number): Promise<string[]> => {
+        const ids: string[] = [];
+        for (let start = 0; start < targetCount; start += CHUNK) {
+          const batch = Array.from(
+            { length: Math.min(CHUNK, targetCount - start) },
+            (_, k) => start + k
+          );
+          const results = await Promise.all(
+            batch.map((idx) =>
+              withRpcRetry(() =>
+                provider.callContract({
+                  contractAddress: GAME_CORE,
+                  entrypoint: "token_of_owner_by_index",
+                  calldata: [norm, hex(BigInt(idx)), "0x0"],
+                })
+              )
             )
-          )
-        );
-        for (const r of results) {
-          const id = BigInt(r[0]) + (BigInt(r[1] ?? "0x0") << 128n);
-          ids.push("0x" + id.toString(16).padStart(64, "0"));
+          );
+          for (const r of results) {
+            const id = BigInt(r[0]) + (BigInt(r[1] ?? "0x0") << 128n);
+            ids.push("0x" + id.toString(16).padStart(64, "0"));
+          }
         }
+        return ids;
+      };
+
+      try {
+        return await run(count);
+      } catch (err) {
+        if (!isOutOfBoundsIndexError(err)) throw err;
+        const freshRes = await withRpcRetry(() =>
+          provider.callContract({
+            contractAddress: GAME_CORE,
+            entrypoint: "balance_of",
+            calldata: [norm],
+          })
+        );
+        const freshCount = Number(BigInt(freshRes[0] ?? 0));
+        if (freshCount <= 0) return [];
+        return await run(freshCount);
       }
-      return ids;
     };
 
-    try {
-      return await enumerate();
-    } catch (err) {
-      if (!isOutOfBoundsIndexError(err)) throw err;
-      // Single resync retry when balance changes mid-enumeration or node state lags
-      return await enumerate();
+    if (count <= 24) {
+      return await enumerateByIndex();
     }
+
+    // For large wallets (e.g. 750–1,100+ historical games), Transfer getEvents uses
+    // far fewer RPC calls than per-index enumeration and avoids PublicNode -32005 caps.
+    const cache = await loadScanCache(norm);
+    if (cache && cache.transferLastBlock > 0 && cache.heldGameIds.length > 0) {
+      try {
+        const fromBlock = Math.max(
+          GAME_CORE_DEPLOY_BLOCK,
+          cache.transferLastBlock - 50
+        );
+        const inc = await enumerateGamesViaTransferEvents(
+          provider,
+          norm,
+          fromBlock,
+          cache.heldGameIds
+        );
+        if (inc.ids.length === count) {
+          const latestBlock = await withRpcRetry(() =>
+            provider.getBlockNumber()
+          ).catch(() => Math.max(inc.maxEventBlock, cache.transferLastBlock));
+          await mergeScanCache(norm, {
+            transferLastBlock: Math.max(GAME_CORE_DEPLOY_BLOCK, latestBlock - 20),
+            heldGameIds: inc.ids,
+          });
+          return inc.ids;
+        }
+      } catch {
+        // Fall through to full Transfer event scan
+      }
+    }
+
+    try {
+      const full = await enumerateGamesViaTransferEvents(
+        provider,
+        norm,
+        GAME_CORE_DEPLOY_BLOCK
+      );
+      if (full.ids.length === count) {
+        const latestBlock = await withRpcRetry(() =>
+          provider.getBlockNumber()
+        ).catch(() => full.maxEventBlock);
+        await mergeScanCache(norm, {
+          transferLastBlock: Math.max(GAME_CORE_DEPLOY_BLOCK, latestBlock - 20),
+          heldGameIds: full.ids,
+        });
+        return full.ids;
+      }
+    } catch {
+      // Fall through to token_of_owner_by_index fallback
+    }
+
+    return await enumerateByIndex();
   })().finally(() => {
     inFlightGameTokenScans.delete(key);
   });
@@ -508,130 +700,300 @@ export async function scanOwnedGameNfts(
   const norm = normalizeStarknetAddress(owner);
   if (!norm) return [];
   const provider = createProvider(rpcUrl);
-  const candidateIds = [
+  const allIds = [
     ...new Set(preloadedIds ?? (await fetchAllHeldGameTokenIds(rpcUrl, norm))),
   ];
-  if (candidateIds.length === 0) return [];
+  if (allIds.length === 0) return [];
+
+  const [scanCache, history] = await Promise.all([
+    loadScanCache(norm),
+    loadHistory(norm).catch(() => null),
+  ]);
+  const skipDead = new Set<string>([
+    ...(scanCache?.deadGameIds ?? []),
+    ...(history?.finishedGameIds ?? []),
+  ]);
+
+  const uncachedCandidates = allIds
+    .filter((id) => Boolean(dungeonOf(id)) && !skipDead.has(id))
+    .sort((a, b) => mintedBlockOf(b) - mintedBlockOf(a));
+
+  if (uncachedCandidates.length === 0) return [];
+
+  const candidateIds = isDefaultPublicRpc(rpcUrl)
+    ? uncachedCandidates.slice(0, 120)
+    : uncachedCandidates;
+
+  const newlyDead = new Set<string>();
+  const newlySettledClaims = new Set<string>();
+  let flushedDeadCount = 0;
+
+  const flushCache = async (force = false) => {
+    if (newlyDead.size === 0 && newlySettledClaims.size === 0) return;
+    if (!force && newlyDead.size - flushedDeadCount < 24) return;
+    flushedDeadCount = newlyDead.size;
+    await mergeScanCache(norm, {
+      addDeadGameIds: newlyDead,
+      addSettledClaimGameIds: newlySettledClaims,
+    });
+  };
 
   const owned: OwnedGameToken[] = [];
-  const CHUNK = 4;
-  for (let i = 0; i < candidateIds.length; i += CHUNK) {
-    const slice = candidateIds.slice(i, i + CHUNK);
-    const items = await Promise.all(
-      slice.map(async (id): Promise<OwnedGameToken | null> => {
-        const dungeon = dungeonOf(id);
-        if (!dungeon) return null;
 
-        const [verifiedRes, mintedRes] = await Promise.all([
-          provider
-            .callContract({
-              contractAddress: GAME_CORE,
-              entrypoint: "is_verified",
-              calldata: [id],
-            })
-            .catch(() => ["0x0"]),
-          provider
-            .callContract({
+  try {
+    // Step A: Batch game_over_batch (100 IDs per RPC call) to skip finished runs cheaply
+    const liveCandidates: string[] = [];
+    const OVER_BATCH = 100;
+    for (let i = 0; i < candidateIds.length; i += OVER_BATCH) {
+      const slice = candidateIds.slice(i, i + OVER_BATCH);
+      try {
+        const res = await withRpcRetry(() =>
+          provider.callContract({
+            contractAddress: GAME_CORE,
+            entrypoint: "game_over_batch",
+            calldata: [String(slice.length), ...slice],
+          })
+        );
+        const len = Number(BigInt(res[0] ?? 0));
+        if (len === slice.length) {
+          for (let j = 0; j < slice.length; j++) {
+            if (BigInt(res[1 + j] ?? 0) !== 0n) {
+              newlyDead.add(slice[j]);
+            } else {
+              liveCandidates.push(slice[j]);
+            }
+          }
+          continue;
+        }
+      } catch {
+        // Degrade cleanly if game_over_batch fails on a custom RPC
+      }
+      liveCandidates.push(...slice);
+    }
+
+    await flushCache();
+    if (liveCandidates.length === 0) return [];
+
+    // Step B: Batch ActionCommitted getEvents (15 games per RPC call)
+    const EVENT_BATCH = 15;
+    const packetsByGame = new Map<
+      string,
+      { packets: bigint[]; hashes: string[]; ok: boolean }
+    >();
+
+    for (let i = 0; i < liveCandidates.length; i += EVENT_BATCH) {
+      const slice = liveCandidates.slice(i, i + EVENT_BATCH);
+      const mintBlocks = await Promise.all(
+        slice.map(async (id) => {
+          const decoded = mintedBlockOf(id);
+          if (decoded > 0) return decoded;
+          const res = await withRpcRetry(() =>
+            provider.callContract({
               contractAddress: GAME_CORE,
               entrypoint: "minted_at_block_number",
               calldata: [id],
             })
-            .catch(() => ["0x0"]),
-        ]);
-        if (BigInt(verifiedRes[0] ?? 0) === 1n) return null;
+          ).catch(() => ["0x0"]);
+          return Number(res[0] ?? 0);
+        })
+      );
+      const positiveBlocks = mintBlocks.filter((b) => b > 0);
+      const minBlock =
+        positiveBlocks.length > 0
+          ? Math.min(...positiveBlocks)
+          : GAME_CORE_DEPLOY_BLOCK;
 
-        const fromBlock = Number(mintedRes[0] ?? 0);
-        const packets: bigint[] = [];
-        const hashes: string[] = [];
-        let eventsOk = true;
-        try {
-          for (let token: string | undefined, first = true; first || token; first = false) {
-            const page = await provider.getEvents({
+      for (const id of slice) {
+        packetsByGame.set(id, { packets: [], hashes: [], ok: true });
+      }
+
+      try {
+        for (
+          let token: string | undefined, first = true;
+          first || token;
+          first = false
+        ) {
+          const page = await withRpcRetry(() =>
+            provider.getEvents({
               address: GAME_CORE,
-              keys: [[ACTION_COMMITTED], [id]],
-              from_block: { block_number: fromBlock },
+              keys: [[ACTION_COMMITTED], slice],
+              from_block: { block_number: minBlock },
               to_block: "latest",
-              chunk_size: 500,
+              chunk_size: 1000,
               continuation_token: token,
-            });
-            for (const ev of page.events) {
-              const count = Number(ev.data[0] ?? 0);
-              for (const packet of ev.data.slice(1, 1 + count)) {
-                packets.push(BigInt(packet));
-                hashes.push(ev.block_hash ?? "0x0");
-              }
+            })
+          );
+          for (const ev of page.events) {
+            const rawKey = ev.keys?.[1];
+            const normId = rawKey ? normalizeStarknetAddress(rawKey) : null;
+            if (!normId) continue;
+            const bucket = packetsByGame.get(normId);
+            if (!bucket) continue;
+            const count = Number(ev.data[0] ?? 0);
+            for (const packet of ev.data.slice(1, 1 + count)) {
+              bucket.packets.push(BigInt(packet));
+              bucket.hashes.push(ev.block_hash ?? "0x0");
             }
-            token = page.continuation_token;
           }
-        } catch {
-          eventsOk = false;
+          token = page.continuation_token;
         }
-
-        let currentLevel: number | undefined = eventsOk && packets.length === 0 ? 1 : undefined;
-        const moves = eventsOk ? packets.length : undefined;
-
-        if (packets.length > 0) {
-          try {
-            const [
-              { ensureSettingsLoaded },
-              { decodeAdventurer, decodeBag },
-              { pinSpecials },
-              { replayLocal },
-              { levelOf },
-            ] = await Promise.all([
-              import("../engine/settings"),
-              import("../engine/codec"),
-              import("../engine/specials"),
-              import("../engine/core/engine"),
-              import("../engine/items"),
-            ]);
-
-            await ensureSettingsLoaded(rpcUrl, [id]);
-            const [overrideRes, replayRes] = await Promise.all([
-              provider.callContract({
-                contractAddress: GAME_CORE,
-                entrypoint: "get_start_override",
-                calldata: [id],
-              }),
-              provider.callContract({
-                contractAddress: GAME_CORE,
-                entrypoint: "replay_transcript",
-                calldata: [id, "0", "0", "0", "0"],
-              }),
-            ]);
-
-            const specials = overrideRes[2] ?? "0x0";
-            pinSpecials(id, specials);
-            const startSnap = {
-              adventurer: decodeAdventurer(BigInt(replayRes[3])),
-              bag: decodeBag(BigInt(replayRes[4])),
-              over: false,
-              specials,
-            };
-            const snap = replayLocal(startSnap, id, packets, hashes);
-            if (snap.over) return null;
-            currentLevel = levelOf(snap.adventurer.xp);
-          } catch {
-            // Keep game with moves count even if replay lookup hits transient RPC error
-          }
+      } catch {
+        // Fall back to marking this batch unreadable so games remain visible safely
+        for (const id of slice) {
+          const bucket = packetsByGame.get(id);
+          if (bucket) bucket.ok = false;
         }
+      }
+    }
 
-        const bag = dungeon === "lootBag" ? bagOf(id) : undefined;
-        return {
+    // Separate unstarted games (0 RPC calls needed!) from started games that need replay
+    const startedGames: Array<{
+      id: string;
+      packets: bigint[];
+      hashes: string[];
+    }> = [];
+    for (const id of liveCandidates) {
+      const dungeon = dungeonOf(id);
+      if (!dungeon) continue;
+      const bucket = packetsByGame.get(id);
+      if (!bucket || !bucket.ok || bucket.packets.length === 0) {
+        const isUnstarted = Boolean(bucket && bucket.ok && bucket.packets.length === 0);
+        owned.push({
           tokenId: shortGameId(id),
           rawId: id,
           dungeon,
-          bagId: bag,
-          currentLevel,
-          moves,
+          bagId: dungeon === "lootBag" ? bagOf(id) : undefined,
+          currentLevel: isUnstarted ? 1 : undefined,
+          moves: bucket && bucket.ok ? 0 : undefined,
           selected: false,
           estimatedValueNote: DUNGEONS[dungeon].name,
-        };
-      })
-    );
-    for (const item of items) {
-      if (item) owned.push(item);
+        });
+      } else {
+        startedGames.push({
+          id,
+          packets: bucket.packets,
+          hashes: bucket.hashes,
+        });
+      }
     }
+
+    // Step C: Replay only games with committed moves (CHUNK = 4)
+    if (startedGames.length > 0) {
+      const [
+        { ensureSettingsLoaded },
+        { decode, fromSnapshot, step, toSnapshot },
+        { decodeAdventurer, decodeBag },
+        { pinSpecials },
+        { describe, slewNamed },
+      ] = await Promise.all([
+        import("../engine/settings"),
+        import("../engine/core/engine"),
+        import("../engine/codec"),
+        import("../engine/specials"),
+        import("../engine/state"),
+      ]);
+
+      await ensureSettingsLoaded(
+        rpcUrl,
+        startedGames.map((g) => g.id)
+      ).catch(() => undefined);
+
+      const CHUNK = 4;
+      for (let i = 0; i < startedGames.length; i += CHUNK) {
+        const slice = startedGames.slice(i, i + CHUNK);
+        const items = await Promise.all(
+          slice.map(async ({ id, packets, hashes }): Promise<OwnedGameToken | null> => {
+            const dungeon = dungeonOf(id);
+            if (!dungeon) return null;
+
+            const verifiedRes = await withRpcRetry(() =>
+              provider.callContract({
+                contractAddress: GAME_CORE,
+                entrypoint: "is_verified",
+                calldata: [id],
+              })
+            ).catch(() => ["0x0"]);
+            if (BigInt(verifiedRes[0] ?? 0) === 1n) {
+              newlyDead.add(id);
+              return null;
+            }
+
+            let currentLevel: number | undefined;
+            try {
+              const [overrideRes, replayRes] = await Promise.all([
+                withRpcRetry(() =>
+                  provider.callContract({
+                    contractAddress: GAME_CORE,
+                    entrypoint: "get_start_override",
+                    calldata: [id],
+                  })
+                ),
+                withRpcRetry(() =>
+                  provider.callContract({
+                    contractAddress: GAME_CORE,
+                    entrypoint: "replay_transcript",
+                    calldata: [id, "0", "0", "0", "0"],
+                  })
+                ),
+              ]);
+
+              const specials = overrideRes[2] ?? "0x0";
+              pinSpecials(id, specials);
+              const startSnap = {
+                adventurer: decodeAdventurer(BigInt(replayRes[3])),
+                bag: decodeBag(BigInt(replayRes[4])),
+                over: false,
+                specials,
+              };
+              let local = fromSnapshot(startSnap);
+              let state = describe(toSnapshot(local), id);
+              let namedKillCount = 0;
+
+              for (let j = 0; j < packets.length; j++) {
+                const packet = packets[j];
+                const actions = decode(packet);
+                const lastMove = actions[actions.length - 1]?.type ?? "";
+                const before = state;
+                local = step(local, id, packet, hashes[j]);
+                state = describe(toSnapshot(local), id);
+                if (before.beast && slewNamed(before, state, lastMove)) {
+                  namedKillCount += 1;
+                }
+              }
+
+              if (state.over) {
+                newlyDead.add(id);
+                if (namedKillCount === 0) {
+                  newlySettledClaims.add(id);
+                }
+                return null;
+              }
+              currentLevel = state.level;
+            } catch {
+              // Keep game with moves count even if replay lookup hits transient RPC error
+            }
+
+            return {
+              tokenId: shortGameId(id),
+              rawId: id,
+              dungeon,
+              bagId: dungeon === "lootBag" ? bagOf(id) : undefined,
+              currentLevel,
+              moves: packets.length,
+              selected: false,
+              estimatedValueNote: DUNGEONS[dungeon].name,
+            };
+          })
+        );
+
+        for (const item of items) {
+          if (item) owned.push(item);
+        }
+        await flushCache();
+      }
+    }
+  } finally {
+    await flushCache(true);
   }
 
   return owned;

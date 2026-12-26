@@ -613,3 +613,62 @@ export function formatErrorReportMarkdown(
 
   return lines.join("\n");
 }
+
+export interface SendReportResult {
+  ok: boolean;
+  error?: string;
+}
+
+export async function sendErrorReport(
+  entry: ErrorLogEntry | null,
+  context: ReportContext,
+  userNote?: string
+): Promise<SendReportResult> {
+  const trimmedNote = userNote?.trim() ?? "";
+  const payload = entry
+    ? {
+        action: entry.action,
+        summary: entry.summary,
+        hint: entry.hint,
+        fingerprint: entry.fingerprint,
+        raw: entry.raw,
+        userNote: trimmedNote,
+        context,
+      }
+    : {
+        action: "Manual Report",
+        summary: trimmedNote.slice(0, 220),
+        fingerprint: "manual",
+        userNote: trimmedNote,
+        context,
+      };
+
+  try {
+    const res = await fetch("/api/report-error", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => null)) as
+      | { ok?: boolean; error?: string }
+      | null;
+
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        error:
+          data?.error ||
+          (res.status === 404
+            ? "Reporting endpoint unavailable in local dev — please use Copy Report."
+            : "Could not send report — please use Copy Report."),
+      };
+    }
+
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      error: "Network error sending report — please use Copy Report.",
+    };
+  }
+}

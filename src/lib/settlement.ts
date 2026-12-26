@@ -24,6 +24,7 @@ import {
   dungeonOf,
   formatTimestamp,
   hex,
+  mintedBlockOf,
   shortGameId,
   type DungeonConfig,
 } from "./contracts";
@@ -32,7 +33,9 @@ import {
   createAccount,
   createProvider,
   fetchAllHeldGameTokenIds,
+  isDefaultPublicRpc,
 } from "./starknetClient";
+import { loadScanCache, mergeScanCache } from "./walletStorage";
 
 const ACTION_COMMITTED = hash.getSelectorFromName("ActionCommitted");
 const INCLUSION_TIMEOUT_MS = 180_000;
@@ -125,12 +128,15 @@ export async function readTranscript(
   id: string
 ): Promise<{ packets: bigint[]; chain: Chain }> {
   const provider = createProvider(rpcUrl);
-  const fromRes = await provider.callContract({
-    contractAddress: GAME_CORE,
-    entrypoint: "minted_at_block_number",
-    calldata: [id],
-  });
-  const fromBlock = Number(fromRes[0] ?? 0);
+  let fromBlock = mintedBlockOf(id);
+  if (fromBlock === 0) {
+    const fromRes = await provider.callContract({
+      contractAddress: GAME_CORE,
+      entrypoint: "minted_at_block_number",
+      calldata: [id],
+    });
+    fromBlock = Number(fromRes[0] ?? 0);
+  }
   const packets: bigint[] = [];
   const chain: Chain = { blocks: [], hashes: [], rolling: 0n };
 
@@ -560,164 +566,214 @@ export async function scanOutstandingBeastClaims(
   rpcUrl: string,
   owner: string,
   destinationAddress?: string,
-  onProgress?: (msg: string) => void
+  onProgress?: (msg: string) => void,
+  opts?: { silent?: boolean }
 ): Promise<PendingClaimGame[]> {
   const provider = createProvider(rpcUrl);
-  const [currentBlockNum, allIds] = await Promise.all([
+  const [currentBlockNum, allIds, scanCache] = await Promise.all([
     provider.getBlockNumber(),
     fetchAllHeldGameTokenIds(rpcUrl, owner),
+    loadScanCache(owner),
   ]);
   const currentBlock = BigInt(currentBlockNum);
-  const uniqueIds = [...new Set(allIds)];
-  if (uniqueIds.length === 0) return [];
+  const skipSettled = new Set<string>(scanCache?.settledClaimGameIds ?? []);
+  const uncachedIds = [...new Set(allIds)]
+    .filter((id) => Boolean(dungeonOf(id)) && !skipSettled.has(id))
+    .sort((a, b) => mintedBlockOf(b) - mintedBlockOf(a));
+  if (uncachedIds.length === 0) return [];
+
+  const uniqueIds = isDefaultPublicRpc(rpcUrl)
+    ? uncachedIds.slice(0, opts?.silent ? 60 : 120)
+    : uncachedIds;
 
   const pendingGames: PendingClaimGame[] = [];
+  const newlyDead = new Set<string>();
+  const newlySettled = new Set<string>();
+  let flushedCount = 0;
+
+  const flushCache = async (force = false) => {
+    if (newlyDead.size === 0 && newlySettled.size === 0) return;
+    if (!force && newlySettled.size - flushedCount < 16) return;
+    flushedCount = newlySettled.size;
+    await mergeScanCache(owner, {
+      addDeadGameIds: newlyDead,
+      addSettledClaimGameIds: newlySettled,
+    });
+  };
+
   const CHUNK = 4;
 
-  for (let i = 0; i < uniqueIds.length; i += CHUNK) {
-    const slice = uniqueIds.slice(i, i + CHUNK);
-    onProgress?.(
-      `Scanning game NFTs (${Math.min(i + slice.length, uniqueIds.length)}/${uniqueIds.length})...`
-    );
+  try {
+    for (let i = 0; i < uniqueIds.length; i += CHUNK) {
+      const slice = uniqueIds.slice(i, i + CHUNK);
+      onProgress?.(
+        `Scanning game NFTs (${Math.min(i + slice.length, uniqueIds.length)}/${uniqueIds.length})...`
+      );
 
-    const results = await Promise.all(
-      slice.map(async (rawId): Promise<PendingClaimGame | null> => {
-        const dungeon = dungeonOf(rawId);
-        if (!dungeon) return null;
+      const results = await Promise.all(
+        slice.map(async (rawId): Promise<PendingClaimGame | null> => {
+          const dungeon = dungeonOf(rawId);
+          if (!dungeon) return null;
 
-        try {
-          const [verifiedRes, transcript] = await Promise.all([
-            provider.callContract({
-              contractAddress: GAME_CORE,
-              entrypoint: "is_verified",
-              calldata: [rawId],
-            }),
-            readTranscript(rpcUrl, rawId),
-          ]);
-          const { packets, chain } = transcript;
-          if (packets.length === 0) return null;
+          try {
+            const [verifiedRes, transcript] = await Promise.all([
+              provider.callContract({
+                contractAddress: GAME_CORE,
+                entrypoint: "is_verified",
+                calldata: [rawId],
+              }),
+              readTranscript(rpcUrl, rawId),
+            ]);
+            const { packets, chain } = transcript;
+            if (packets.length === 0) return null;
 
-          await ensureSettingsLoaded(rpcUrl, [rawId]);
-          const start = await readStartOf(rpcUrl, rawId);
+            await ensureSettingsLoaded(rpcUrl, [rawId]);
+            const start = await readStartOf(rpcUrl, rawId);
 
-          let local = fromSnapshot(start);
-          let state = describe(toSnapshot(local), rawId);
-          const namedKills: NamedKillInput[] = [];
+            let local = fromSnapshot(start);
+            let state = describe(toSnapshot(local), rawId);
+            const namedKills: NamedKillInput[] = [];
 
-          for (let j = 0; j < packets.length; j++) {
-            const packet = packets[j];
-            const blockHash = chain.hashes[j];
-            const actions = decode(packet);
-            const lastMove = actions[actions.length - 1]?.type ?? "";
-            const before = state;
-            local = step(local, rawId, packet, blockHash);
-            state = describe(toSnapshot(local), rawId);
-            if (before.beast && slewNamed(before, state, lastMove)) {
-              namedKills.push({
-                encounterXp: before.xp,
-                killBlock: chain.blocks[j],
-                beast: before.beast,
-              });
-            }
-          }
-
-          if (!state.over || namedKills.length === 0) return null;
-
-          const seenKeys = new Set<string>();
-          const uniqueKills = namedKills.filter((k) => {
-            const a = affixes(dungeon, k.beast);
-            const key = `${a.species}:${a.prefix}:${a.suffix}`;
-            if (seenKeys.has(key)) return false;
-            seenKeys.add(key);
-            return true;
-          });
-
-          const isVerified = BigInt(verifiedRes[0] ?? 0) === 1n;
-          const claimableBeasts: PendingClaimBeast[] = [];
-
-          for (const k of uniqueKills) {
-            if (isVerified) {
-              const slainRes = await provider
-                .callContract({
-                  contractAddress: GAME_CORE,
-                  entrypoint: "get_slain_beast",
-                  calldata: [rawId, hex(BigInt(k.encounterXp))],
-                })
-                .catch(() => null);
-              if (slainRes && BigInt(slainRes[0] ?? 1) !== 0n) {
-                continue;
+            for (let j = 0; j < packets.length; j++) {
+              const packet = packets[j];
+              const blockHash = chain.hashes[j];
+              const actions = decode(packet);
+              const lastMove = actions[actions.length - 1]?.type ?? "";
+              const before = state;
+              local = step(local, rawId, packet, blockHash);
+              state = describe(toSnapshot(local), rawId);
+              if (before.beast && slewNamed(before, state, lastMove)) {
+                namedKills.push({
+                  encounterXp: before.xp,
+                  killBlock: chain.blocks[j],
+                  beast: before.beast,
+                });
               }
             }
 
-            const a = affixes(dungeon, k.beast);
-            const info = await checkBeastStatusWithRetry(
-              rpcUrl,
-              dungeon,
-              owner,
-              a,
-              k.killBlock,
-              destinationAddress
-            );
-            if (info.status === "capturable" || info.status === "evolving") {
-              const d = describeBeast(dungeon, k.beast);
-              claimableBeasts.push({
-                encounterXp: k.encounterXp,
-                killBlock: k.killBlock.toString(),
-                species: d.kind,
-                prefix: d.prefix,
-                suffix: d.suffix,
-                tier: d.tier,
-                level: k.beast.level,
-                attackType: d.attackType,
-                status: info.status,
-                beast: k.beast,
-              });
+            if (!state.over) return null;
+
+            if (namedKills.length === 0) {
+              newlyDead.add(rawId);
+              newlySettled.add(rawId);
+              return null;
             }
+
+            const seenKeys = new Set<string>();
+            const uniqueKills = namedKills.filter((k) => {
+              const a = affixes(dungeon, k.beast);
+              const key = `${a.species}:${a.prefix}:${a.suffix}`;
+              if (seenKeys.has(key)) return false;
+              seenKeys.add(key);
+              return true;
+            });
+
+            const isVerified = BigInt(verifiedRes[0] ?? 0) === 1n;
+            const claimableBeasts: PendingClaimBeast[] = [];
+            let allChecksClean = true;
+
+            for (const k of uniqueKills) {
+              if (isVerified) {
+                const slainRes = await provider
+                  .callContract({
+                    contractAddress: GAME_CORE,
+                    entrypoint: "get_slain_beast",
+                    calldata: [rawId, hex(BigInt(k.encounterXp))],
+                  })
+                  .catch(() => {
+                    allChecksClean = false;
+                    return null;
+                  });
+                if (slainRes && BigInt(slainRes[0] ?? 1) !== 0n) {
+                  continue;
+                }
+              }
+
+              const a = affixes(dungeon, k.beast);
+              let info: BeastStatusInfo;
+              try {
+                info = await checkBeastStatusWithRetry(
+                  rpcUrl,
+                  dungeon,
+                  owner,
+                  a,
+                  k.killBlock,
+                  destinationAddress
+                );
+              } catch {
+                allChecksClean = false;
+                continue;
+              }
+              if (info.status === "capturable" || info.status === "evolving") {
+                const d = describeBeast(dungeon, k.beast);
+                claimableBeasts.push({
+                  encounterXp: k.encounterXp,
+                  killBlock: k.killBlock.toString(),
+                  species: d.kind,
+                  prefix: d.prefix,
+                  suffix: d.suffix,
+                  tier: d.tier,
+                  level: k.beast.level,
+                  attackType: d.attackType,
+                  status: info.status,
+                  beast: k.beast,
+                });
+              }
+            }
+
+            if (claimableBeasts.length === 0) {
+              newlyDead.add(rawId);
+              if (allChecksClean) {
+                newlySettled.add(rawId);
+              }
+              return null;
+            }
+
+            let donePackets = packets.length;
+            if (!isVerified) {
+              const cp = await provider
+                .callContract({
+                  contractAddress: GAME_CORE,
+                  entrypoint: "get_replay_checkpoint",
+                  calldata: [rawId],
+                })
+                .catch(() => ["0x0", "0x0", "0x0", "0x0"]);
+              donePackets = Number(cp[3] ?? 0);
+            }
+
+            const lastBlock = chain.blocks.at(-1) ?? 0n;
+            const targetBlock = lastBlock + BigInt(SETTLE_FINALITY_BLOCKS);
+            const blocksUntilReady =
+              targetBlock > currentBlock ? Number(targetBlock - currentBlock) : 0;
+
+            return {
+              rawId,
+              gameId: shortGameId(rawId),
+              dungeon,
+              bagId: dungeon === "lootBag" ? bagOf(rawId) : undefined,
+              level: state.level,
+              moves: packets.length,
+              isVerified,
+              donePackets,
+              lastActionBlock: lastBlock.toString(),
+              blocksUntilReady,
+              packets: packets.map((p) => p.toString()),
+              blocks: chain.blocks.map((b) => b.toString()),
+              claimableBeasts,
+            };
+          } catch {
+            return null;
           }
+        })
+      );
 
-          if (claimableBeasts.length === 0) return null;
-
-          let donePackets = packets.length;
-          if (!isVerified) {
-            const cp = await provider
-              .callContract({
-                contractAddress: GAME_CORE,
-                entrypoint: "get_replay_checkpoint",
-                calldata: [rawId],
-              })
-              .catch(() => ["0x0", "0x0", "0x0", "0x0"]);
-            donePackets = Number(cp[3] ?? 0);
-          }
-
-          const lastBlock = chain.blocks.at(-1) ?? 0n;
-          const targetBlock = lastBlock + BigInt(SETTLE_FINALITY_BLOCKS);
-          const blocksUntilReady =
-            targetBlock > currentBlock ? Number(targetBlock - currentBlock) : 0;
-
-          return {
-            rawId,
-            gameId: shortGameId(rawId),
-            dungeon,
-            bagId: dungeon === "lootBag" ? bagOf(rawId) : undefined,
-            level: state.level,
-            moves: packets.length,
-            isVerified,
-            donePackets,
-            lastActionBlock: lastBlock.toString(),
-            blocksUntilReady,
-            packets: packets.map((p) => p.toString()),
-            blocks: chain.blocks.map((b) => b.toString()),
-            claimableBeasts,
-          };
-        } catch {
-          return null;
-        }
-      })
-    );
-
-    for (const r of results) {
-      if (r) pendingGames.push(r);
+      for (const r of results) {
+        if (r) pendingGames.push(r);
+      }
+      await flushCache();
     }
+  } finally {
+    await flushCache(true);
   }
 
   return pendingGames;

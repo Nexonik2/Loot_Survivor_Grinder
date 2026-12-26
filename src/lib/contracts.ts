@@ -11,6 +11,7 @@ export const SURVIVOR =
   "0x042dd777885ad2c116be96d4d634abc90a26a790ffb5871e037dd5ae7d2ec86b";
 export const GAME_CORE =
   "0x03cafe867e9f5dc7ccf73471b98c1d6d6d54804744cef9626accd217b6ad1dd2";
+export const GAME_CORE_DEPLOY_BLOCK = 16_000_000;
 export const BEAST_NFT =
   "0x00f739e402e52830a736335a0f47d58ec78ba067443c9c6930da182eab2ff8b0";
 export const PG_EVM_REGISTRY =
@@ -116,6 +117,17 @@ export function dungeonOf(id: string | bigint): DungeonMode | null {
 
 export function bagOf(id: string | bigint): number {
   return Number((BigInt(id) >> 192n) & ((1n << 56n) - 1n));
+}
+
+export function mintedBlockOf(id: string | bigint): number {
+  try {
+    const n = BigInt(id);
+    if (n >> 244n === SYNTHETIC >> 244n) return 0;
+    const block = Number((n >> 32n) & 0xffffffffn);
+    return block >= 1_000_000 && block <= 100_000_000 ? block : 0;
+  } catch {
+    return 0;
+  }
 }
 
 export function shortGameId(rawId: string): number {

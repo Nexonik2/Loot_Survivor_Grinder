@@ -55,6 +55,7 @@ import {
   formatErrorReportMarkdown,
   parseError,
   sanitizeRpcHost,
+  sendErrorReport,
   type ErrorLogEntry,
   type ReportContext,
 } from "./lib/errors";
@@ -121,22 +122,13 @@ export default function App() {
     kind: "info" | "error";
     hint?: string;
     errorEntryId?: string;
+    reportState?: "idle" | "sending" | "sent" | "failed";
+    reportError?: string;
   } | null>(null);
   const [toastCopied, setToastCopied] = useState(false);
   const [errorLogs, setErrorLogs] = useState<ErrorLogEntry[]>([]);
   const [errorModalOpen, setErrorModalOpen] = useState(false);
   const [selectedErrorId, setSelectedErrorId] = useState<string | null>(null);
-  const [testReportBarOpen, setTestReportBarOpen] = useState(() => {
-    try {
-      return (
-        new URLSearchParams(window.location.search).get("testReport") === "1"
-      );
-    } catch {
-      return false;
-    }
-  });
-  const [testReportStatus, setTestReportStatus] = useState<string | null>(null);
-  const [testReportBusy, setTestReportBusy] = useState(false);
 
   const [runnerActive, setRunnerActive] = useState(true);
   const [mockWallet, setMockWallet] = useState<WalletProfile>(INITIAL_WALLET);
@@ -259,6 +251,7 @@ export default function App() {
         kind: "error",
         hint: entry.hint,
         errorEntryId: entry.id,
+        reportState: "idle",
       });
       toastTimerRef.current = setTimeout(() => {
         setToast((prev) => (prev?.id === id ? null : prev));
@@ -342,45 +335,61 @@ export default function App() {
     liveRunnerRunning,
   ]);
 
-  const handleSendHelloWorldTest = useCallback(async () => {
-    if (testReportBusy) return;
-    setTestReportBusy(true);
-    setTestReportStatus("Sending...");
-    try {
-      const res = await fetch("/api/report-error", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "Hello World Test",
-          summary: "Hello world — verifying LS Grinder error reporting",
-          fingerprint: "health_check",
-          userNote: "Manual wiring test via ?testReport=1",
-          context: reportContext,
-        }),
-      });
-      const data = (await res.json().catch(() => null)) as
-        | { ok?: boolean; error?: string }
-        | null;
-      if (!res.ok || !data?.ok) {
-        setTestReportStatus(
-          `Failed (${res.status}): ${data?.error || "Endpoint error"}`
-        );
-        return;
-      }
-      setTestReportStatus("Sent! Check Telegram.");
-    } catch {
-      setTestReportStatus("Failed: Network error");
-    } finally {
-      setTestReportBusy(false);
+  const handleToastReportBug = useCallback(async () => {
+    if (
+      !toast ||
+      toast.kind !== "error" ||
+      toast.reportState === "sending" ||
+      toast.reportState === "sent"
+    ) {
+      return;
     }
-  }, [reportContext, testReportBusy]);
-
-  const handleSimulateRpcError = useCallback(() => {
-    const simulated = new Error(
-      `RPC: starknet_call with params {\n  "request": {\n    "contract_address": "0x03cafe867e9f5dc7ccf73471b98c1d6d6d54804744cef9626accd217b6ad1dd2",\n    "entry_point_selector": "0x3f2387c5fc10a274c9063decad17252bdc446229607c764d106638ff3cdedd5"\n  }\n}\n\n      -32000: Too many requests: undefined`
+    const toastId = toast.id;
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast((prev) =>
+      prev?.id === toastId
+        ? { ...prev, reportState: "sending", reportError: undefined }
+        : prev
     );
-    recordError("DTICKET Mint", simulated);
-  }, [recordError]);
+
+    const targetEntry =
+      (toast.errorEntryId
+        ? errorLogs.find((e) => e.id === toast.errorEntryId)
+        : null) ??
+      errorLogs[0] ??
+      createErrorLogEntry("Reported Error", toast.message);
+
+    const res = await sendErrorReport(targetEntry, reportContext);
+    if (res.ok) {
+      setToast((prev) =>
+        prev?.id === toastId
+          ? { ...prev, reportState: "sent", reportError: undefined }
+          : prev
+      );
+      toastTimerRef.current = setTimeout(() => {
+        setToast((prev) => (prev?.id === toastId ? null : prev));
+        toastTimerRef.current = null;
+      }, 3200);
+      return;
+    }
+
+    setToast((prev) =>
+      prev?.id === toastId
+        ? {
+            ...prev,
+            reportState: "failed",
+            reportError: res.error || "Could not send automatically.",
+          }
+        : prev
+    );
+    toastTimerRef.current = setTimeout(() => {
+      setToast((prev) => (prev?.id === toastId ? null : prev));
+      toastTimerRef.current = null;
+    }, 15_000);
+  }, [toast, errorLogs, reportContext]);
 
   useEffect(() => {
     return () => {
@@ -553,7 +562,8 @@ export default function App() {
           rpcUrl,
           session.automationAddress,
           session.destinationAddress,
-          silent ? undefined : (msg) => setClaimingStatus(msg)
+          silent ? undefined : (msg) => setClaimingStatus(msg),
+          { silent }
         );
         if (claimsScanSeqRef.current !== seq) return;
         setPendingClaims(found);
@@ -632,8 +642,13 @@ export default function App() {
           .finally(() => {
             if (active) setHistoryHydrated(true);
           });
-        refreshLiveChainState(session, INITIAL_STRATEGY.customRpcUrl);
-        void runClaimsScan(session, INITIAL_STRATEGY.customRpcUrl, true);
+        void refreshLiveChainState(session, INITIAL_STRATEGY.customRpcUrl).then(
+          () => {
+            if (active) {
+              void runClaimsScan(session, INITIAL_STRATEGY.customRpcUrl, true);
+            }
+          }
+        );
       })
       .catch(() => {
         if (active) {
@@ -2471,8 +2486,8 @@ export default function App() {
               }`}
             >
               {errorLogs.length > 0
-                ? `Error Log (${errorLogs.length})`
-                : "Report Issue"}
+                ? `Report Bug (${errorLogs.length})`
+                : "Report Bug"}
             </button>
           </span>
         </div>
@@ -2515,123 +2530,117 @@ export default function App() {
         onClose={() => setErrorModalOpen(false)}
       />
 
-      {/* Hidden ?testReport=1 diagnostic test bar */}
-      {testReportBarOpen && (
-        <div className="fixed bottom-4 left-3 sm:bottom-5 sm:left-5 z-50 max-w-[calc(100vw-1.5rem)] sm:max-w-xs rounded-[2px] border border-amber-400/60 bg-[#0d0a04]/95 px-3 py-2.5 shadow-2xl backdrop-blur-md space-y-2">
-          <div className="flex items-center justify-between gap-3">
-            <span className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-amber-300">
-              Report Test Mode
-            </span>
-            <button
-              type="button"
-              onClick={() => setTestReportBarOpen(false)}
-              aria-label="Close report test mode bar"
-              className="rounded-[2px] p-0.5 text-amber-200/70 hover:text-white cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleSendHelloWorldTest}
-              disabled={testReportBusy}
-              className="rounded-[2px] border border-[#80ff00]/60 bg-[#80ff00]/12 px-2.5 py-1 font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#80ff00] hover:bg-[#80ff00] hover:text-black disabled:opacity-45 transition-colors cursor-pointer"
-            >
-              {testReportBusy ? "Sending..." : "Send Hello World"}
-            </button>
-            <button
-              type="button"
-              onClick={handleSimulateRpcError}
-              className="rounded-[2px] border border-[#ff4d4d]/50 bg-[#ff4d4d]/12 px-2.5 py-1 font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#ff8888] hover:bg-[#ff4d4d] hover:text-black transition-colors cursor-pointer"
-            >
-              Simulate RPC Error
-            </button>
-          </div>
-          {testReportStatus && (
-            <div className="font-mono-num text-[10px] text-amber-200/90 break-words">
-              {testReportStatus}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Floating Toast */}
       {toast &&
         (toast.kind === "error" ? (
-          <div
-            role="alert"
-            className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-[26rem] sm:max-w-[calc(100vw-2.5rem)] z-50 rounded-[2px] border border-[#ff4d4d]/65 bg-[#120606]/95 px-3.5 py-3 shadow-2xl backdrop-blur-md space-y-2"
-          >
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex items-start gap-2 min-w-0">
-                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-[#ff7070]" />
-                <div className="min-w-0 space-y-0.5">
-                  <div className="font-mono-num text-xs font-semibold leading-snug text-[#ff9b9b] break-words">
-                    {toast.message}
-                  </div>
-                  {toast.hint && (
-                    <div className="text-[11px] leading-snug text-amber-200/85 break-words">
-                      {toast.hint}
+          toast.reportState === "sent" ? (
+            <div
+              role="status"
+              className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-[24rem] sm:max-w-[calc(100vw-2.5rem)] z-50 rounded-[2px] border border-[#80ff00]/55 bg-[#071106]/95 px-3.5 py-3 shadow-2xl backdrop-blur-md"
+            >
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2 min-w-0">
+                  <Check className="h-4 w-4 shrink-0 mt-0.5 text-[#80ff00]" />
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-mono-num text-xs font-semibold text-[#80ff00]">
+                      Bug reported — thank you!
                     </div>
-                  )}
+                    <div className="text-[11px] leading-snug text-[#c7d1c5]">
+                      We&apos;ve received the error details and will look into it.
+                    </div>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={dismissToast}
+                  aria-label="Dismiss confirmation"
+                  className="shrink-0 rounded-[2px] p-0.5 text-[#98a296] hover:text-[#f4f7f3] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={dismissToast}
-                aria-label="Dismiss error notification"
-                className="shrink-0 rounded-[2px] p-0.5 text-[#ff9b9b]/70 hover:text-[#f4f7f3] cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
             </div>
-            <div className="flex items-center justify-end gap-2 pt-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const target =
-                    (toast.errorEntryId
-                      ? errorLogs.find((e) => e.id === toast.errorEntryId)
-                      : null) ?? errorLogs[0] ?? null;
-                  const text = formatErrorReportMarkdown(target, reportContext);
-                  navigator.clipboard
-                    ?.writeText(text)
-                    .then(() => {
-                      setToastCopied(true);
-                      setTimeout(() => setToastCopied(false), 1800);
-                    })
-                    .catch(() => undefined);
-                }}
-                className="inline-flex items-center gap-1 rounded-[2px] border border-[#ff4d4d]/40 bg-black/60 px-2 py-1 font-mono-num text-[10px] font-semibold uppercase tracking-wider text-[#ffb4b4] hover:border-[#ff8888] hover:text-white transition-colors cursor-pointer"
-              >
-                {toastCopied ? (
-                  <>
-                    <Check className="h-3 w-3 text-[#80ff00]" />
-                    <span>Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3 w-3" />
-                    <span>Copy</span>
-                  </>
+          ) : (
+            <div
+              role="alert"
+              className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-[26rem] sm:max-w-[calc(100vw-2.5rem)] z-50 rounded-[2px] border border-[#ff4d4d]/65 bg-[#120606]/95 px-3.5 py-3 shadow-2xl backdrop-blur-md space-y-2"
+            >
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-[#ff7070]" />
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-mono-num text-xs font-semibold leading-snug text-[#ff9b9b] break-words">
+                      {toast.message}
+                    </div>
+                    {toast.hint && (
+                      <div className="text-[11px] leading-snug text-amber-200/85 break-words">
+                        {toast.hint}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={dismissToast}
+                  aria-label="Dismiss error notification"
+                  className="shrink-0 rounded-[2px] p-0.5 text-[#ff9b9b]/70 hover:text-[#f4f7f3] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {toast.reportState === "failed" && toast.reportError && (
+                <div className="font-mono-num text-[10px] leading-snug text-amber-300/95 break-words">
+                  {toast.reportError}
+                </div>
+              )}
+              <div className="flex items-center justify-end gap-2 pt-0.5">
+                {toast.reportState === "failed" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target =
+                        (toast.errorEntryId
+                          ? errorLogs.find((e) => e.id === toast.errorEntryId)
+                          : null) ?? errorLogs[0] ?? null;
+                      const text = formatErrorReportMarkdown(target, reportContext);
+                      navigator.clipboard
+                        ?.writeText(text)
+                        .then(() => {
+                          setToastCopied(true);
+                          setTimeout(() => setToastCopied(false), 1800);
+                        })
+                        .catch(() => undefined);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-[#ff4d4d]/40 bg-black/60 px-2 py-1 font-mono-num text-[10px] font-semibold uppercase tracking-wider text-[#ffb4b4] hover:border-[#ff8888] hover:text-white transition-colors cursor-pointer"
+                  >
+                    {toastCopied ? (
+                      <>
+                        <Check className="h-3 w-3 text-[#80ff00]" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        <span>Copy Report</span>
+                      </>
+                    )}
+                  </button>
                 )}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (toast.errorEntryId) {
-                    setSelectedErrorId(toast.errorEntryId);
-                  }
-                  setErrorModalOpen(true);
-                  dismissToast();
-                }}
-                className="inline-flex items-center gap-1 rounded-[2px] border border-amber-400/50 bg-amber-400/12 px-2 py-1 font-mono-num text-[10px] font-bold uppercase tracking-wider text-amber-300 hover:bg-amber-400 hover:text-black transition-colors cursor-pointer"
-              >
-                Details / Report
-              </button>
+                <button
+                  type="button"
+                  onClick={() => void handleToastReportBug()}
+                  disabled={toast.reportState === "sending"}
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-amber-400/50 bg-amber-400/12 px-2.5 py-1 font-mono-num text-[10px] font-bold uppercase tracking-wider text-amber-300 hover:bg-amber-400 hover:text-black disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                >
+                  {toast.reportState === "sending"
+                    ? "Sending..."
+                    : toast.reportState === "failed"
+                      ? "Retry"
+                      : "Report Bug"}
+                </button>
+              </div>
             </div>
-          </div>
+          )
         ) : (
           <div className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:max-w-md z-50 rounded-[2px] border border-[#80ff00]/55 bg-[#060906]/95 px-4 py-2.5 font-mono-num text-xs font-medium text-[#80ff00] shadow-2xl backdrop-blur-md break-words">
             {toast.message}

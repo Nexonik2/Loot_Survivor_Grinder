@@ -30,6 +30,14 @@ export interface PersistedHistory {
   survivingReturns: SurvivingRunToken[];
 }
 
+export interface PersistedScanCache {
+  version: 1;
+  transferLastBlock: number;
+  heldGameIds: string[];
+  deadGameIds: string[];
+  settledClaimGameIds: string[];
+}
+
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
@@ -138,6 +146,105 @@ export async function loadHistory(
   });
   db.close();
   return res;
+}
+
+function scanCacheKey(automationAddress: string): string {
+  return `scan-cache:${automationAddress.toLowerCase()}`;
+}
+
+export async function loadScanCache(
+  automationAddress: string
+): Promise<PersistedScanCache | null> {
+  if (typeof indexedDB === "undefined" || !automationAddress) return null;
+  try {
+    const db = await openDb();
+    const res = await new Promise<PersistedScanCache | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).get(scanCacheKey(automationAddress));
+      req.onsuccess = () => {
+        const raw = req.result as Partial<PersistedScanCache> | undefined;
+        if (!raw || raw.version !== 1) {
+          resolve(null);
+          return;
+        }
+        resolve({
+          version: 1,
+          transferLastBlock:
+            typeof raw.transferLastBlock === "number" ? raw.transferLastBlock : 0,
+          heldGameIds: Array.isArray(raw.heldGameIds) ? raw.heldGameIds : [],
+          deadGameIds: Array.isArray(raw.deadGameIds) ? raw.deadGameIds : [],
+          settledClaimGameIds: Array.isArray(raw.settledClaimGameIds)
+            ? raw.settledClaimGameIds
+            : [],
+        });
+      };
+      req.onerror = () =>
+        reject(req.error ?? new Error("Failed to load scan cache"));
+    });
+    db.close();
+    return res;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveScanCache(
+  automationAddress: string,
+  cache: PersistedScanCache
+): Promise<void> {
+  if (typeof indexedDB === "undefined" || !automationAddress) return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).put(cache, scanCacheKey(automationAddress));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error ?? new Error("Failed to save scan cache"));
+    });
+    db.close();
+  } catch {
+    // Best-effort cache; ignore quota/private-browsing errors
+  }
+}
+
+export async function mergeScanCache(
+  automationAddress: string,
+  patch: {
+    transferLastBlock?: number;
+    heldGameIds?: string[];
+    addDeadGameIds?: Iterable<string>;
+    addSettledClaimGameIds?: Iterable<string>;
+  }
+): Promise<void> {
+  if (typeof indexedDB === "undefined" || !automationAddress) return;
+  const current = (await loadScanCache(automationAddress)) ?? {
+    version: 1 as const,
+    transferLastBlock: 0,
+    heldGameIds: [],
+    deadGameIds: [],
+    settledClaimGameIds: [],
+  };
+  const deadSet = new Set(current.deadGameIds);
+  if (patch.addDeadGameIds) {
+    for (const id of patch.addDeadGameIds) deadSet.add(id);
+  }
+  const settledSet = new Set(current.settledClaimGameIds);
+  if (patch.addSettledClaimGameIds) {
+    for (const id of patch.addSettledClaimGameIds) settledSet.add(id);
+  }
+  const next: PersistedScanCache = {
+    version: 1,
+    transferLastBlock:
+      patch.transferLastBlock !== undefined
+        ? patch.transferLastBlock
+        : current.transferLastBlock,
+    heldGameIds:
+      patch.heldGameIds !== undefined ? patch.heldGameIds : current.heldGameIds,
+    deadGameIds: [...deadSet],
+    settledClaimGameIds: [...settledSet],
+  };
+  await saveScanCache(automationAddress, next);
 }
 
 interface EncryptedBackupV1 {

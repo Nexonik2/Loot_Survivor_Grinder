@@ -453,6 +453,11 @@ export function VaultView({
                     </span>
                   </div>
                 )}
+                {!loadingChain && totalHeldGamesCount >= 200 && (
+                  <p className="mt-1.5 font-mono-num text-[10px] leading-snug text-amber-300/85">
+                    {totalHeldGamesCount} NFTs held · scans are cached locally — set a custom RPC in Strategy or return old games for faster sync.
+                  </p>
+                )}
               </div>
               <button
                 type="button"
