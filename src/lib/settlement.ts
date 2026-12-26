@@ -27,6 +27,7 @@ import {
   shortGameId,
   type DungeonConfig,
 } from "./contracts";
+import { parseError } from "./errors";
 import {
   createAccount,
   createProvider,
@@ -86,23 +87,7 @@ export function randomNonce64(): bigint {
 }
 
 export function decodeRevertReason(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err);
-  const hexes = [...text.matchAll(/revert_error":"([^"]+)"/g)].flatMap((m) =>
-    m[1].split(/,\s*/)
-  );
-  const words = hexes
-    .map((h) => {
-      if (!/^0x[0-9a-f]+$/i.test(h)) return h;
-      const body = h.slice(2).padStart(h.length % 2 ? h.length + 1 : h.length, "0");
-      let out = "";
-      for (let i = 0; i < body.length; i += 2) {
-        const code = parseInt(body.slice(i, i + 2), 16);
-        if (code >= 0x20 && code <= 0x7e) out += String.fromCharCode(code);
-      }
-      return out;
-    })
-    .filter((w) => w && w !== "ENTRYPOINT_FAILED");
-  return words.length ? words.join("; ") : text.slice(0, 240);
+  return parseError(err).summary;
 }
 
 export async function fetchSafeNonce(

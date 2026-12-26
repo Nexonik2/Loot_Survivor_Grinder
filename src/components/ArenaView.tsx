@@ -887,9 +887,14 @@ export function ArenaView({
   const [showQueueWhileRunning, setShowQueueWhileRunning] = useState(false);
   const activeCount = seats.filter((s) => s.status === "active" || s.status === "combat").length;
   const pausedCount = seats.filter((s) => s.status === "paused" || s.status === "gas_paused").length;
+  const settlingCount = seats.filter((s) => s.status === "settling").length;
   const isGasPaused = seats.some((s) => s.status === "gas_paused");
-  const occupiedSeats = activeCount > 0 ? activeCount : pausedCount;
+  const displayBatchCount = activeCount > 0 ? activeCount : pausedCount;
   const readyCount = seats.filter((s) => s.status === "target_reached").length;
+  const extraSeatTags = [
+    settlingCount > 0 ? `${settlingCount} SETTLING` : null,
+    readyCount > 0 ? `${readyCount} READY` : null,
+  ].filter((t): t is string => t !== null);
   const totalLiveClaimableKills = seats.reduce(
     (acc, s) => acc + (s.claimableKills ?? s.namedKills),
     0
@@ -1008,9 +1013,9 @@ export function ArenaView({
         )}
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6 flex-1">
-            <div>
+            <div title="Games actively batched together in each Starknet multicall tx">
               <div className="font-mono-num text-[10px] uppercase tracking-[0.16em] text-[#7a8478]">
-                ACTIVE SEATS
+                LIVE BATCH
               </div>
               <div className="mt-1 flex items-baseline gap-1.5">
                 <span
@@ -1021,24 +1026,54 @@ export function ArenaView({
                         ? "text-orange-400"
                         : pausedCount > 0
                           ? "text-amber-400"
-                          : "text-[#80ff00]"
+                          : settlingCount > 0
+                            ? "text-amber-300"
+                            : readyCount > 0
+                              ? "text-sky-300"
+                              : "text-[#98a296]"
                   }`}
                 >
-                  {occupiedSeats}
+                  {displayBatchCount}
                 </span>
                 <span className="font-mono-num text-xs text-[#6d776b]">
                   / {strategy.parallelSeats} MAX
                 </span>
               </div>
-              {activeCount === 0 && pausedCount > 0 && (
+              {activeCount > 0 ? (
+                <div className="font-mono-num text-[10px] uppercase text-[#737e71]">
+                  {gasSavingsLabel(activeCount).toUpperCase()}
+                  {extraSeatTags.length > 0 && (
+                    <span> · {extraSeatTags.join(" · ")}</span>
+                  )}
+                </div>
+              ) : pausedCount > 0 ? (
                 <div
                   className={`font-mono-num text-[10px] uppercase ${
-                    isGasPaused ? "text-orange-400" : "text-amber-400"
+                    isGasPaused
+                      ? "text-orange-400"
+                      : runnerRunning || !isLiveMode
+                        ? "text-amber-400"
+                        : "text-[#737e71]"
                   }`}
                 >
-                  {isGasPaused ? "GAS PAUSED" : "PAUSED"}
+                  {isGasPaused
+                    ? "GAS PAUSED"
+                    : runnerRunning || !isLiveMode
+                      ? "PAUSED"
+                      : "STOPPED"}
+                  {extraSeatTags.length > 0 && (
+                    <span> · {extraSeatTags.join(" · ")}</span>
+                  )}
                 </div>
-              )}
+              ) : extraSeatTags.length > 0 ? (
+                <div
+                  className={`font-mono-num text-[10px] uppercase ${
+                    settlingCount > 0 ? "text-amber-300" : "text-sky-300"
+                  }`}
+                >
+                  {extraSeatTags.join(" · ")}
+                </div>
+              ) : null}
             </div>
 
             <div>
@@ -1069,8 +1104,8 @@ export function ArenaView({
               </div>
               <div className="font-mono-num text-[10px] uppercase text-[#737e71]">
                 {sessionCompleted > 0
-                  ? `AVG ${(sessionCompletedSpentStrk / sessionCompleted).toFixed(2)} / RUN · ${gasSavingsLabel(strategy.parallelSeats)}`
-                  : `LIVE · ${gasSavingsLabel(strategy.parallelSeats)}`}
+                  ? `AVG ${(sessionCompletedSpentStrk / sessionCompleted).toFixed(2)} / RUN`
+                  : "LIVE SESSION TOTAL"}
               </div>
             </div>
 

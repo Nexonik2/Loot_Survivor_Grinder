@@ -1,7 +1,9 @@
+import { AlertTriangle, Check, Copy, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnalyticsView } from "./components/AnalyticsView";
 import { ArenaView } from "./components/ArenaView";
 import { BeastsView } from "./components/BeastsView";
+import { ErrorReportModal } from "./components/ErrorReportModal";
 import { HomeView } from "./components/HomeView";
 import { MissionView } from "./components/MissionView";
 import { SeatDetailModal } from "./components/SeatDetailModal";
@@ -48,6 +50,14 @@ import {
   type DiscoveredEvmWallet,
 } from "./lib/walletAuth";
 import { formatTimestamp, gameKey, shortGameId } from "./lib/contracts";
+import {
+  createErrorLogEntry,
+  formatErrorReportMarkdown,
+  parseError,
+  sanitizeRpcHost,
+  type ErrorLogEntry,
+  type ReportContext,
+} from "./lib/errors";
 import {
   claimOutstandingGameBeasts,
   scanOutstandingBeastClaims,
@@ -105,7 +115,28 @@ export default function App() {
   const [vaultBusy, setVaultBusy] = useState<string | null>(null);
   const [scanningGames, setScanningGames] = useState(false);
   const [inspectedSeat, setInspectedSeat] = useState<SeatState | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    id: number;
+    message: string;
+    kind: "info" | "error";
+    hint?: string;
+    errorEntryId?: string;
+  } | null>(null);
+  const [toastCopied, setToastCopied] = useState(false);
+  const [errorLogs, setErrorLogs] = useState<ErrorLogEntry[]>([]);
+  const [errorModalOpen, setErrorModalOpen] = useState(false);
+  const [selectedErrorId, setSelectedErrorId] = useState<string | null>(null);
+  const [testReportBarOpen, setTestReportBarOpen] = useState(() => {
+    try {
+      return (
+        new URLSearchParams(window.location.search).get("testReport") === "1"
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [testReportStatus, setTestReportStatus] = useState<string | null>(null);
+  const [testReportBusy, setTestReportBusy] = useState(false);
 
   const [runnerActive, setRunnerActive] = useState(true);
   const [mockWallet, setMockWallet] = useState<WalletProfile>(INITIAL_WALLET);
@@ -151,6 +182,9 @@ export default function App() {
   const sessionRef = useRef<StoredAutomationSession | null>(null);
   const rpcRef = useRef<string>(INITIAL_STRATEGY.customRpcUrl);
   const claimsScanSeqRef = useRef(0);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastSeqRef = useRef(0);
+  const latestFatalErrorIdRef = useRef<string | null>(null);
   const autoSelectMintedRef = useRef<
     Map<string, { mission: MissionType; targetLevel: number }>
   >(new Map());
@@ -185,20 +219,199 @@ export default function App() {
     : liveAllHeldGameIds.length;
 
   function extractErrorMessage(err: unknown, fallback: string): string {
-    if (err instanceof Error && err.message) return err.message;
-    if (typeof err === "object" && err !== null && "message" in err) {
-      const msg = (err as { message?: unknown }).message;
-      if (typeof msg === "string" && msg.trim()) return msg;
-    }
-    return fallback;
+    return parseError(err, "App", fallback).summary;
   }
 
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+    setToastCopied(false);
+  }, []);
+
   const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastSeqRef.current += 1;
+    const id = toastSeqRef.current;
+    setToastCopied(false);
+    setToast({ id, message: msg, kind: "info" });
+    toastTimerRef.current = setTimeout(() => {
+      setToast((prev) => (prev?.id === id ? null : prev));
+      toastTimerRef.current = null;
     }, 3600);
   }, []);
+
+  const showErrorToast = useCallback(
+    (entry: ErrorLogEntry, prefix?: string) => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+      toastSeqRef.current += 1;
+      const id = toastSeqRef.current;
+      setToastCopied(false);
+      setToast({
+        id,
+        message: prefix ? `${prefix}: ${entry.summary}` : entry.summary,
+        kind: "error",
+        hint: entry.hint,
+        errorEntryId: entry.id,
+      });
+      toastTimerRef.current = setTimeout(() => {
+        setToast((prev) => (prev?.id === id ? null : prev));
+        toastTimerRef.current = null;
+      }, 12_000);
+    },
+    []
+  );
+
+  const appendErrorEntry = useCallback(
+    (
+      entry: ErrorLogEntry,
+      opts?: { showToast?: boolean; toastPrefix?: string }
+    ) => {
+      setErrorLogs((prev) => [entry, ...prev].slice(0, 50));
+      setSelectedErrorId((prev) => prev ?? entry.id);
+      if (entry.fatal) {
+        latestFatalErrorIdRef.current = entry.id;
+      }
+      if (opts?.showToast !== false) {
+        showErrorToast(entry, opts?.toastPrefix);
+      }
+    },
+    [showErrorToast]
+  );
+
+  const recordError = useCallback(
+    (
+      action: string,
+      err: unknown,
+      opts?: { fallback?: string; showToast?: boolean; toastPrefix?: string }
+    ): ErrorLogEntry => {
+      const entry = createErrorLogEntry(action, err, opts?.fallback);
+      appendErrorEntry(entry, {
+        showToast: opts?.showToast,
+        toastPrefix: opts?.toastPrefix,
+      });
+      return entry;
+    },
+    [appendErrorEntry]
+  );
+
+  const reportContext = useMemo<ReportContext>(() => {
+    const activeDungeons = [
+      ...new Set([
+        ...seats.map((s) => s.dungeon),
+        ...ownedGames.filter((g) => g.selected).map((g) => g.dungeon),
+      ]),
+    ];
+    return {
+      appVersion:
+        typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.1.0",
+      activeTab,
+      rpcHost: sanitizeRpcHost(strategy.customRpcUrl),
+      mission: strategy.mission,
+      dungeon: activeDungeons.length > 0 ? activeDungeons.join(", ") : "none",
+      parallelSeats: strategy.parallelSeats,
+      walletConnected: wallet.connected,
+      burnerDeployed: wallet.burnerDeployed,
+      strkBalance: wallet.strkBalance,
+      dticketBalance: wallet.dticketBalance,
+      heldGamesCount: totalHeldGamesCount,
+      heldBeastsCount,
+      runnerRunning: !useMockData && liveRunnerRunning,
+      useMockData,
+    };
+  }, [
+    activeTab,
+    seats,
+    ownedGames,
+    strategy.customRpcUrl,
+    strategy.mission,
+    strategy.parallelSeats,
+    wallet.connected,
+    wallet.burnerDeployed,
+    wallet.strkBalance,
+    wallet.dticketBalance,
+    totalHeldGamesCount,
+    heldBeastsCount,
+    useMockData,
+    liveRunnerRunning,
+  ]);
+
+  const handleSendHelloWorldTest = useCallback(async () => {
+    if (testReportBusy) return;
+    setTestReportBusy(true);
+    setTestReportStatus("Sending...");
+    try {
+      const res = await fetch("/api/report-error", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "Hello World Test",
+          summary: "Hello world — verifying LS Grinder error reporting",
+          fingerprint: "health_check",
+          userNote: "Manual wiring test via ?testReport=1",
+          context: reportContext,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as
+        | { ok?: boolean; error?: string }
+        | null;
+      if (!res.ok || !data?.ok) {
+        setTestReportStatus(
+          `Failed (${res.status}): ${data?.error || "Endpoint error"}`
+        );
+        return;
+      }
+      setTestReportStatus("Sent! Check Telegram.");
+    } catch {
+      setTestReportStatus("Failed: Network error");
+    } finally {
+      setTestReportBusy(false);
+    }
+  }, [reportContext, testReportBusy]);
+
+  const handleSimulateRpcError = useCallback(() => {
+    const simulated = new Error(
+      `RPC: starknet_call with params {\n  "request": {\n    "contract_address": "0x03cafe867e9f5dc7ccf73471b98c1d6d6d54804744cef9626accd217b6ad1dd2",\n    "entry_point_selector": "0x3f2387c5fc10a274c9063decad17252bdc446229607c764d106638ff3cdedd5"\n  }\n}\n\n      -32000: Too many requests: undefined`
+    );
+    recordError("DTICKET Mint", simulated);
+  }, [recordError]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onWindowError = (event: ErrorEvent) => {
+      const entry = createErrorLogEntry(
+        "App Crash",
+        event.error ?? event.message,
+        "Unexpected runtime error"
+      );
+      appendErrorEntry(entry, { showToast: false });
+    };
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const entry = createErrorLogEntry(
+        "Unhandled Promise",
+        event.reason,
+        "Unexpected async error"
+      );
+      appendErrorEntry(entry, { showToast: false });
+    };
+    window.addEventListener("error", onWindowError);
+    window.addEventListener("unhandledrejection", onUnhandledRejection);
+    return () => {
+      window.removeEventListener("error", onWindowError);
+      window.removeEventListener("unhandledrejection", onUnhandledRejection);
+    };
+  }, [appendErrorEntry]);
 
   const handleChangeTheme = useCallback(
     (next: SiteTheme) => {
@@ -213,6 +426,17 @@ export default function App() {
   const refreshLiveChainState = useCallback(
     async (session: StoredAutomationSession, rpcUrl: string) => {
       try {
+        const allGameIdsPromise = fetchAllHeldGameTokenIds(
+          rpcUrl,
+          session.automationAddress
+        ).catch(() => null);
+        const scannedGamesPromise = allGameIdsPromise.then((ids) =>
+          scanOwnedGameNfts(
+            rpcUrl,
+            session.automationAddress,
+            ids ?? undefined
+          ).catch(() => null)
+        );
         const [deployed, strkRes, dticketRes, survivorRes, beastIds, allGameIds, scannedGames, destCheck] = await Promise.all([
           isAccountDeployed(rpcUrl, session.automationAddress).catch(() => false),
           fetchStrkBalance(rpcUrl, session.automationAddress).catch(() => ({
@@ -229,8 +453,8 @@ export default function App() {
             tokens: 0,
           })),
           fetchHeldBeastTokenIds(rpcUrl, session.automationAddress).catch(() => [] as bigint[]),
-          fetchAllHeldGameTokenIds(rpcUrl, session.automationAddress).catch(() => null),
-          scanOwnedGameNfts(rpcUrl, session.automationAddress).catch(() => null),
+          allGameIdsPromise,
+          scannedGamesPromise,
           session.destinationAddress
             ? verifyDestinationAddress(
                 rpcUrl,
@@ -342,9 +566,10 @@ export default function App() {
           showToast("No unclaimed beasts found in ended games.");
         }
       } catch (err) {
-        if (!silent) {
-          showToast(extractErrorMessage(err, "Failed to scan unclaimed beasts."));
-        }
+        recordError("Scan Unclaimed Beasts", err, {
+          fallback: "Failed to scan unclaimed beasts.",
+          showToast: !silent,
+        });
       } finally {
         if (claimsScanSeqRef.current === seq) {
           setScanningClaims(false);
@@ -352,7 +577,7 @@ export default function App() {
         }
       }
     },
-    [showToast]
+    [showToast, recordError]
   );
 
   // Restore persisted strategy & IndexedDB session on mount
@@ -624,7 +849,28 @@ export default function App() {
             void refreshLiveChainState(sessionRef.current, rpcRef.current);
           }
           break;
-        case "stopped":
+        case "error": {
+          const entry: ErrorLogEntry = {
+            id: `err-w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            timestamp: new Date().toISOString(),
+            action: msg.action,
+            summary: msg.summary,
+            hint: msg.hint,
+            contract: msg.contract,
+            entrypoint: msg.entrypoint,
+            rpcCode: msg.rpcCode,
+            fingerprint: msg.fingerprint,
+            raw: msg.raw,
+            fatal: msg.fatal,
+          };
+          setSelectedErrorId(entry.id);
+          appendErrorEntry(entry, {
+            showToast: Boolean(msg.fatal || msg.action === "DTICKET Mint"),
+            toastPrefix: msg.action,
+          });
+          break;
+        }
+        case "stopped": {
           setLiveRunnerRunning(false);
           setLiveRunnerPaused(false);
           setMintingDticketsCount(0);
@@ -632,11 +878,22 @@ export default function App() {
           setWorkerPendingDtickets(0);
           autoSelectMintedRef.current.clear();
           setLiveStatusLine(msg.reason);
-          showToast(msg.reason);
+          const isErrorStop = /^(DTICKET mint failed:|Runner error:)/i.test(
+            msg.reason
+          );
+          if (isErrorStop) {
+            if (!latestFatalErrorIdRef.current) {
+              recordError("Live Runner", msg.reason, { showToast: true });
+            }
+            latestFatalErrorIdRef.current = null;
+          } else {
+            showToast(msg.reason);
+          }
           if (sessionRef.current) {
             void refreshLiveChainState(sessionRef.current, rpcRef.current);
           }
           break;
+        }
       }
     };
 
@@ -644,7 +901,7 @@ export default function App() {
       worker.terminate();
       workerRef.current = null;
     };
-  }, [refreshLiveChainState, showToast]);
+  }, [refreshLiveChainState, showToast, appendErrorEntry, recordError]);
 
   // Live Starknet gas polling when Mock Data is OFF
   useEffect(() => {
@@ -937,7 +1194,7 @@ export default function App() {
       );
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Deploy failed.");
+      recordError("Deploy Wallet", err, { fallback: "Deploy failed." });
     } finally {
       setVaultBusy(null);
     }
@@ -955,7 +1212,7 @@ export default function App() {
       void runClaimsScan(storedSession, strategy.customRpcUrl, true);
       showToast("Refreshed Mainnet STRK, beasts & owned games");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Refresh failed.");
+      recordError("Refresh Chain State", err, { fallback: "Refresh failed." });
     } finally {
       setVaultBusy(null);
     }
@@ -999,7 +1256,7 @@ export default function App() {
       });
       showToast(`Found ${games.length} unplayed game NFTs in automation wallet`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Game scan failed.");
+      recordError("Scan Owned Games", err, { fallback: "Game scan failed." });
     } finally {
       setScanningGames(false);
     }
@@ -1114,7 +1371,10 @@ export default function App() {
       }
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
-      showToast(extractErrorMessage(err, `Failed to claim beasts from #${game.gameId}.`));
+      recordError("Claim Beasts", err, {
+        fallback: `Failed to claim beasts from #${game.gameId}.`,
+        toastPrefix: `Game #${game.gameId}`,
+      });
     } finally {
       setClaimingStatus(null);
     }
@@ -1141,9 +1401,10 @@ export default function App() {
         applyClaimResult(game, res);
         totalClaimed += res.claimedBeasts.length;
       } catch (err) {
-        showToast(
-          `Game #${game.gameId}: ${extractErrorMessage(err, "Claim failed")}`
-        );
+        recordError("Claim Beasts", err, {
+          fallback: "Claim failed",
+          toastPrefix: `Game #${game.gameId}`,
+        });
       }
     }
     setClaimingStatus(null);
@@ -1189,7 +1450,7 @@ export default function App() {
       );
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Beast sweep failed.");
+      recordError("Sweep Beasts", err, { fallback: "Beast sweep failed." });
     } finally {
       setVaultBusy(null);
     }
@@ -1217,7 +1478,9 @@ export default function App() {
       );
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
-      showToast(extractErrorMessage(err, "SURVIVOR transfer failed."));
+      recordError("SURVIVOR Transfer", err, {
+        fallback: "SURVIVOR transfer failed.",
+      });
     } finally {
       setVaultBusy(null);
     }
@@ -1252,7 +1515,9 @@ export default function App() {
       showToast(`Returned ${count} held game NFTs (tx ${txHash.slice(0, 10)}...)`);
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
-      showToast(extractErrorMessage(err, "Return held games failed."));
+      recordError("Return Held Games", err, {
+        fallback: "Return held games failed.",
+      });
     } finally {
       setVaultBusy(null);
     }
@@ -1286,7 +1551,9 @@ export default function App() {
       showToast(`Returned ${count} playable game NFTs (tx ${txHash.slice(0, 10)}...)`);
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
-      showToast(extractErrorMessage(err, "Return playable games failed."));
+      recordError("Return Playable Games", err, {
+        fallback: "Return playable games failed.",
+      });
     } finally {
       setVaultBusy(null);
     }
@@ -1315,7 +1582,7 @@ export default function App() {
       );
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
-      showToast(extractErrorMessage(err, "Withdraw All failed."));
+      recordError("Withdraw All", err, { fallback: "Withdraw All failed." });
     } finally {
       setVaultBusy(null);
     }
@@ -1363,7 +1630,9 @@ export default function App() {
       );
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
-      showToast(extractErrorMessage(err, "Failed to redeem DTICKETs."));
+      recordError("Redeem DTICKETs", err, {
+        fallback: "Failed to redeem DTICKETs.",
+      });
     } finally {
       setVaultBusy(null);
     }
@@ -1822,7 +2091,7 @@ export default function App() {
       showToast(`Returned Game #${gameId} (tx ${txHash.slice(0, 10)}...)`);
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
-      showToast(extractErrorMessage(err, "Return NFT failed."));
+      recordError("Return Game NFT", err, { fallback: "Return NFT failed." });
     } finally {
       setVaultBusy(null);
     }
@@ -1883,7 +2152,9 @@ export default function App() {
       showToast(`Returned ${count} surviving game NFTs (tx ${txHash.slice(0, 10)}...)`);
       await refreshLiveChainState(storedSession, strategy.customRpcUrl);
     } catch (err) {
-      showToast(extractErrorMessage(err, "Batch return failed."));
+      recordError("Batch Return Games", err, {
+        fallback: "Batch return failed.",
+      });
     } finally {
       setVaultBusy(null);
     }
@@ -2184,6 +2455,25 @@ export default function App() {
               djizus/ls-agent
             </a>{" "}
             core engine
+            <span className="mx-2 text-[#2c3a2b]">·</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (errorLogs.length > 0 && !selectedErrorId) {
+                  setSelectedErrorId(errorLogs[0].id);
+                }
+                setErrorModalOpen(true);
+              }}
+              className={`underline underline-offset-4 transition-colors cursor-pointer ${
+                errorLogs.length > 0
+                  ? "text-amber-300 decoration-amber-400/50 hover:text-amber-200 hover:decoration-amber-300"
+                  : "text-[#7a8478] decoration-[#2c3a2b] hover:text-[#80ff00] hover:decoration-[#80ff00]"
+              }`}
+            >
+              {errorLogs.length > 0
+                ? `Error Log (${errorLogs.length})`
+                : "Report Issue"}
+            </button>
           </span>
         </div>
       </footer>
@@ -2212,12 +2502,141 @@ export default function App() {
         onReturnSeat={handleReturnSeat}
       />
 
-      {/* Floating Toast */}
-      {toast && (
-        <div className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:max-w-md z-50 rounded-[2px] border border-[#80ff00]/55 bg-[#060906]/95 px-4 py-2.5 font-mono-num text-xs font-medium text-[#80ff00] shadow-2xl backdrop-blur-md">
-          {toast}
+      <ErrorReportModal
+        open={errorModalOpen}
+        entries={errorLogs}
+        selectedEntryId={selectedErrorId}
+        context={reportContext}
+        onSelectEntry={(id) => setSelectedErrorId(id)}
+        onClearLogs={() => {
+          setErrorLogs([]);
+          setSelectedErrorId(null);
+        }}
+        onClose={() => setErrorModalOpen(false)}
+      />
+
+      {/* Hidden ?testReport=1 diagnostic test bar */}
+      {testReportBarOpen && (
+        <div className="fixed bottom-4 left-3 sm:bottom-5 sm:left-5 z-50 max-w-[calc(100vw-1.5rem)] sm:max-w-xs rounded-[2px] border border-amber-400/60 bg-[#0d0a04]/95 px-3 py-2.5 shadow-2xl backdrop-blur-md space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-amber-300">
+              Report Test Mode
+            </span>
+            <button
+              type="button"
+              onClick={() => setTestReportBarOpen(false)}
+              aria-label="Close report test mode bar"
+              className="rounded-[2px] p-0.5 text-amber-200/70 hover:text-white cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSendHelloWorldTest}
+              disabled={testReportBusy}
+              className="rounded-[2px] border border-[#80ff00]/60 bg-[#80ff00]/12 px-2.5 py-1 font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#80ff00] hover:bg-[#80ff00] hover:text-black disabled:opacity-45 transition-colors cursor-pointer"
+            >
+              {testReportBusy ? "Sending..." : "Send Hello World"}
+            </button>
+            <button
+              type="button"
+              onClick={handleSimulateRpcError}
+              className="rounded-[2px] border border-[#ff4d4d]/50 bg-[#ff4d4d]/12 px-2.5 py-1 font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#ff8888] hover:bg-[#ff4d4d] hover:text-black transition-colors cursor-pointer"
+            >
+              Simulate RPC Error
+            </button>
+          </div>
+          {testReportStatus && (
+            <div className="font-mono-num text-[10px] text-amber-200/90 break-words">
+              {testReportStatus}
+            </div>
+          )}
         </div>
       )}
+
+      {/* Floating Toast */}
+      {toast &&
+        (toast.kind === "error" ? (
+          <div
+            role="alert"
+            className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-[26rem] sm:max-w-[calc(100vw-2.5rem)] z-50 rounded-[2px] border border-[#ff4d4d]/65 bg-[#120606]/95 px-3.5 py-3 shadow-2xl backdrop-blur-md space-y-2"
+          >
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-[#ff7070]" />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-mono-num text-xs font-semibold leading-snug text-[#ff9b9b] break-words">
+                    {toast.message}
+                  </div>
+                  {toast.hint && (
+                    <div className="text-[11px] leading-snug text-amber-200/85 break-words">
+                      {toast.hint}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={dismissToast}
+                aria-label="Dismiss error notification"
+                className="shrink-0 rounded-[2px] p-0.5 text-[#ff9b9b]/70 hover:text-[#f4f7f3] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const target =
+                    (toast.errorEntryId
+                      ? errorLogs.find((e) => e.id === toast.errorEntryId)
+                      : null) ?? errorLogs[0] ?? null;
+                  const text = formatErrorReportMarkdown(target, reportContext);
+                  navigator.clipboard
+                    ?.writeText(text)
+                    .then(() => {
+                      setToastCopied(true);
+                      setTimeout(() => setToastCopied(false), 1800);
+                    })
+                    .catch(() => undefined);
+                }}
+                className="inline-flex items-center gap-1 rounded-[2px] border border-[#ff4d4d]/40 bg-black/60 px-2 py-1 font-mono-num text-[10px] font-semibold uppercase tracking-wider text-[#ffb4b4] hover:border-[#ff8888] hover:text-white transition-colors cursor-pointer"
+              >
+                {toastCopied ? (
+                  <>
+                    <Check className="h-3 w-3 text-[#80ff00]" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (toast.errorEntryId) {
+                    setSelectedErrorId(toast.errorEntryId);
+                  }
+                  setErrorModalOpen(true);
+                  dismissToast();
+                }}
+                className="inline-flex items-center gap-1 rounded-[2px] border border-amber-400/50 bg-amber-400/12 px-2 py-1 font-mono-num text-[10px] font-bold uppercase tracking-wider text-amber-300 hover:bg-amber-400 hover:text-black transition-colors cursor-pointer"
+              >
+                Details / Report
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:max-w-md z-50 rounded-[2px] border border-[#80ff00]/55 bg-[#060906]/95 px-4 py-2.5 font-mono-num text-xs font-medium text-[#80ff00] shadow-2xl backdrop-blur-md break-words">
+            {toast.message}
+          </div>
+        ))}
     </div>
   );
 }

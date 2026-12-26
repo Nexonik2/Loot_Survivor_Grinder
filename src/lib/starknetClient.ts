@@ -35,6 +35,76 @@ const MAX_NFTS_PER_TX = 40;
 const INCLUSION_TIMEOUT_MS = 180_000;
 const POLL_MS = 3_000;
 
+const inFlightGameTokenScans = new Map<string, Promise<string[]>>();
+
+function isTransientRpcError(err: unknown): boolean {
+  const obj =
+    typeof err === "object" && err !== null ? (err as Record<string, unknown>) : null;
+  const baseError =
+    obj && typeof obj.baseError === "object" && obj.baseError !== null
+      ? (obj.baseError as Record<string, unknown>)
+      : null;
+  const code = typeof baseError?.code === "number" ? baseError.code : undefined;
+  const text = [
+    err instanceof Error ? err.message : String(err),
+    typeof baseError?.message === "string" ? baseError.message : "",
+  ].join(" ");
+
+  if (
+    /(insufficient|not deployed|is closed|reverted on starknet|invalid destination|no beasts|no survivor|enter a valid)/i.test(
+      text
+    )
+  ) {
+    return false;
+  }
+  if (code === 63 || code === -32000 || code === -32603 || code === 429) {
+    return true;
+  }
+  return /(\b429\b|too many requests|rate[- ]?limit|failed to fetch|networkerror|load failed|\b502\b|\b503\b|\b504\b|timed?\s*out|econnreset|socket hang up|unexpected error|block not found)/i.test(
+    text
+  );
+}
+
+function isOutOfBoundsIndexError(err: unknown): boolean {
+  const obj =
+    typeof err === "object" && err !== null ? (err as Record<string, unknown>) : null;
+  const baseError =
+    obj && typeof obj.baseError === "object" && obj.baseError !== null
+      ? (obj.baseError as Record<string, unknown>)
+      : null;
+  const text = [
+    err instanceof Error ? err.message : String(err),
+    typeof baseError?.message === "string" ? baseError.message : "",
+    baseError?.data ? JSON.stringify(baseError.data) : "",
+  ].join(" ");
+  if (/out of bounds index/i.test(text)) return true;
+  // Hex encoding of "ERC721Enum: out of bounds index"
+  return /6f7574206f6620626f756e647320696e646578/i.test(text);
+}
+
+async function withRpcRetry<T>(
+  fn: () => Promise<T>,
+  attempts = 3,
+  baseDelayMs = 350
+): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= attempts - 1 || !isTransientRpcError(err)) {
+        throw err;
+      }
+      const jitter = Math.floor(Math.random() * 150);
+      await new Promise((r) =>
+        setTimeout(r, baseDelayMs * 2 ** attempt + jitter)
+      );
+    }
+  }
+  throw lastErr;
+}
+
 export function createProvider(rpcUrl = DEFAULT_RPC_URL): RpcProvider {
   const url = rpcUrl.trim() || DEFAULT_RPC_URL;
   return new RpcProvider({ nodeUrl: url, batch: false });
@@ -263,11 +333,13 @@ export async function fetchStrkBalance(
 ): Promise<{ wei: bigint; strk: number }> {
   const norm = normalizeStarknetAddress(address);
   if (!norm) return { wei: 0n, strk: 0 };
-  const [low, high] = await createProvider(rpcUrl).callContract({
-    contractAddress: STRK,
-    entrypoint: "balance_of",
-    calldata: [norm],
-  });
+  const [low, high] = await withRpcRetry(() =>
+    createProvider(rpcUrl).callContract({
+      contractAddress: STRK,
+      entrypoint: "balance_of",
+      calldata: [norm],
+    })
+  );
   const wei = BigInt(low) + (BigInt(high) << 128n);
   return { wei, strk: formatStrkNumber(wei) };
 }
@@ -278,11 +350,13 @@ export async function fetchDticketBalance(
 ): Promise<{ wei: bigint; tokens: number; whole: number }> {
   const norm = normalizeStarknetAddress(address);
   if (!norm) return { wei: 0n, tokens: 0, whole: 0 };
-  const [low, high] = await createProvider(rpcUrl).callContract({
-    contractAddress: DTICKET,
-    entrypoint: "balance_of",
-    calldata: [norm],
-  });
+  const [low, high] = await withRpcRetry(() =>
+    createProvider(rpcUrl).callContract({
+      contractAddress: DTICKET,
+      entrypoint: "balance_of",
+      calldata: [norm],
+    })
+  );
   const wei = BigInt(low) + (BigInt(high) << 128n);
   return {
     wei,
@@ -297,11 +371,13 @@ export async function fetchSurvivorBalance(
 ): Promise<{ wei: bigint; tokens: number }> {
   const norm = normalizeStarknetAddress(address);
   if (!norm) return { wei: 0n, tokens: 0 };
-  const [low, high] = await createProvider(rpcUrl).callContract({
-    contractAddress: SURVIVOR,
-    entrypoint: "balance_of",
-    calldata: [norm],
-  });
+  const [low, high] = await withRpcRetry(() =>
+    createProvider(rpcUrl).callContract({
+      contractAddress: SURVIVOR,
+      entrypoint: "balance_of",
+      calldata: [norm],
+    })
+  );
   const wei = BigInt(low) + (BigInt(high) << 128n);
   return { wei, tokens: formatStrkNumber(wei) };
 }
@@ -313,35 +389,50 @@ export async function fetchHeldBeastTokenIds(
   const norm = normalizeStarknetAddress(owner);
   if (!norm) return [];
   const provider = createProvider(rpcUrl);
-  const countRes = await provider.callContract({
-    contractAddress: BEAST_NFT,
-    entrypoint: "balance_of",
-    calldata: [norm],
-  });
-  const count = Number(BigInt(countRes[0] ?? 0));
-  if (count <= 0) return [];
+  const CHUNK = 4;
 
-  const ids: bigint[] = [];
-  const CHUNK = 8;
-  for (let start = 0; start < count; start += CHUNK) {
-    const batch = Array.from(
-      { length: Math.min(CHUNK, count - start) },
-      (_, k) => start + k
+  const enumerate = async (): Promise<bigint[]> => {
+    const countRes = await withRpcRetry(() =>
+      provider.callContract({
+        contractAddress: BEAST_NFT,
+        entrypoint: "balance_of",
+        calldata: [norm],
+      })
     );
-    const results = await Promise.all(
-      batch.map((idx) =>
-        provider.callContract({
-          contractAddress: BEAST_NFT,
-          entrypoint: "token_of_owner_by_index",
-          calldata: [norm, hex(BigInt(idx)), "0x0"],
-        })
-      )
-    );
-    for (const r of results) {
-      ids.push(BigInt(r[0]) + (BigInt(r[1] ?? "0x0") << 128n));
+    const count = Number(BigInt(countRes[0] ?? 0));
+    if (count <= 0) return [];
+
+    const ids: bigint[] = [];
+    for (let start = 0; start < count; start += CHUNK) {
+      const batch = Array.from(
+        { length: Math.min(CHUNK, count - start) },
+        (_, k) => start + k
+      );
+      const results = await Promise.all(
+        batch.map((idx) =>
+          withRpcRetry(() =>
+            provider.callContract({
+              contractAddress: BEAST_NFT,
+              entrypoint: "token_of_owner_by_index",
+              calldata: [norm, hex(BigInt(idx)), "0x0"],
+            })
+          )
+        )
+      );
+      for (const r of results) {
+        ids.push(BigInt(r[0]) + (BigInt(r[1] ?? "0x0") << 128n));
+      }
     }
+    return ids;
+  };
+
+  try {
+    return await enumerate();
+  } catch (err) {
+    if (!isOutOfBoundsIndexError(err)) throw err;
+    // Single resync retry when balance changes mid-enumeration or node state lags
+    return await enumerate();
   }
-  return ids;
 }
 
 export async function fetchAllHeldGameTokenIds(
@@ -350,51 +441,80 @@ export async function fetchAllHeldGameTokenIds(
 ): Promise<string[]> {
   const norm = normalizeStarknetAddress(owner);
   if (!norm) return [];
-  const provider = createProvider(rpcUrl);
-  const countRes = await provider.callContract({
-    contractAddress: GAME_CORE,
-    entrypoint: "balance_of",
-    calldata: [norm],
-  });
-  const count = Number(BigInt(countRes[0] ?? 0));
-  if (count <= 0) return [];
+  const key = `${rpcUrl.trim() || DEFAULT_RPC_URL}|${norm}`;
+  const existing = inFlightGameTokenScans.get(key);
+  if (existing) return existing;
 
-  const ids: string[] = [];
-  const CHUNK = 8;
-  for (let start = 0; start < count; start += CHUNK) {
-    const batch = Array.from(
-      { length: Math.min(CHUNK, count - start) },
-      (_, k) => start + k
-    );
-    const results = await Promise.all(
-      batch.map((idx) =>
+  const task = (async (): Promise<string[]> => {
+    const provider = createProvider(rpcUrl);
+    const CHUNK = 4;
+
+    const enumerate = async (): Promise<string[]> => {
+      const countRes = await withRpcRetry(() =>
         provider.callContract({
           contractAddress: GAME_CORE,
-          entrypoint: "token_of_owner_by_index",
-          calldata: [norm, hex(BigInt(idx)), "0x0"],
+          entrypoint: "balance_of",
+          calldata: [norm],
         })
-      )
-    );
-    for (const r of results) {
-      const id = BigInt(r[0]) + (BigInt(r[1] ?? "0x0") << 128n);
-      ids.push("0x" + id.toString(16).padStart(64, "0"));
+      );
+      const count = Number(BigInt(countRes[0] ?? 0));
+      if (count <= 0) return [];
+
+      const ids: string[] = [];
+      for (let start = 0; start < count; start += CHUNK) {
+        const batch = Array.from(
+          { length: Math.min(CHUNK, count - start) },
+          (_, k) => start + k
+        );
+        const results = await Promise.all(
+          batch.map((idx) =>
+            withRpcRetry(() =>
+              provider.callContract({
+                contractAddress: GAME_CORE,
+                entrypoint: "token_of_owner_by_index",
+                calldata: [norm, hex(BigInt(idx)), "0x0"],
+              })
+            )
+          )
+        );
+        for (const r of results) {
+          const id = BigInt(r[0]) + (BigInt(r[1] ?? "0x0") << 128n);
+          ids.push("0x" + id.toString(16).padStart(64, "0"));
+        }
+      }
+      return ids;
+    };
+
+    try {
+      return await enumerate();
+    } catch (err) {
+      if (!isOutOfBoundsIndexError(err)) throw err;
+      // Single resync retry when balance changes mid-enumeration or node state lags
+      return await enumerate();
     }
-  }
-  return ids;
+  })().finally(() => {
+    inFlightGameTokenScans.delete(key);
+  });
+
+  inFlightGameTokenScans.set(key, task);
+  return task;
 }
 
 export async function scanOwnedGameNfts(
   rpcUrl: string,
-  owner: string
+  owner: string,
+  preloadedIds?: string[]
 ): Promise<OwnedGameToken[]> {
   const norm = normalizeStarknetAddress(owner);
   if (!norm) return [];
   const provider = createProvider(rpcUrl);
-  const candidateIds = [...new Set(await fetchAllHeldGameTokenIds(rpcUrl, norm))];
+  const candidateIds = [
+    ...new Set(preloadedIds ?? (await fetchAllHeldGameTokenIds(rpcUrl, norm))),
+  ];
   if (candidateIds.length === 0) return [];
 
   const owned: OwnedGameToken[] = [];
-  const CHUNK = 8;
+  const CHUNK = 4;
   for (let i = 0; i < candidateIds.length; i += CHUNK) {
     const slice = candidateIds.slice(i, i + CHUNK);
     const items = await Promise.all(
@@ -728,7 +848,7 @@ export async function redeemDtickets(
       })
       .catch(() => [hex(ONE_DTICKET)]),
     fetchDticketBalance(rpcUrl, owner),
-    fetchAllHeldGameTokenIds(rpcUrl, owner),
+    fetchAllHeldGameTokenIds(rpcUrl, owner).catch(() => null as string[] | null),
   ]);
 
   if (BigInt(closedRes[0] ?? 0) !== 0n) {
@@ -741,7 +861,7 @@ export async function redeemDtickets(
     throw new Error("Insufficient DTICKET balance in automation wallet.");
   }
 
-  const beforeIds = new Set(beforeList);
+  const beforeIds = beforeList ? new Set(beforeList) : null;
   const mintedIds: string[] = [];
   const mintedSeen = new Set<string>();
   const totalBatches = Math.ceil(count / MAX_REDEEM_PER_TX);
@@ -784,8 +904,8 @@ export async function redeemDtickets(
     remaining -= chunkCount;
   }
 
-  // Fallback to balance diff only if receipt event parsing missed any IDs
-  if (mintedIds.length < count) {
+  // Fallback to balance diff only if pre-scan succeeded and receipt event parsing missed any IDs
+  if (mintedIds.length < count && beforeIds !== null) {
     for (let attempt = 0; attempt < 2 && mintedIds.length < count; attempt++) {
       if (attempt > 0) await new Promise((r) => setTimeout(r, 1500));
       const afterList = await fetchAllHeldGameTokenIds(rpcUrl, owner).catch(() => []);

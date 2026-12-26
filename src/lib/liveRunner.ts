@@ -21,6 +21,7 @@ import type {
   StrategyConfig,
   SurvivingRunToken,
 } from "../types/agent";
+import { parseError, type ParsedError } from "./errors";
 import {
   GAME_CORE,
   SETTLE_FINALITY_BLOCKS,
@@ -109,6 +110,18 @@ export type RunnerWorkerEvent =
       batchSize?: number;
     }
   | { type: "balanceRefresh" }
+  | {
+      type: "error";
+      action: string;
+      summary: string;
+      hint?: string;
+      contract?: string;
+      entrypoint?: string;
+      rpcCode?: number;
+      fingerprint: string;
+      raw: string;
+      fatal?: boolean;
+    }
   | { type: "stopped"; reason: string };
 
 export type RunnerWorkerCommand =
@@ -419,6 +432,23 @@ export class LiveRunner {
     this.stopRequested = true;
     this.paused = false;
     this.emit({ type: "status", text: "Stopping gracefully after current step..." });
+  }
+
+  private emitError(action: string, err: unknown, fatal = false): ParsedError {
+    const parsed = parseError(err, action);
+    this.emit({
+      type: "error",
+      action,
+      summary: parsed.summary,
+      hint: parsed.hint,
+      contract: parsed.contract,
+      entrypoint: parsed.entrypoint,
+      rpcCode: parsed.rpcCode,
+      fingerprint: parsed.fingerprint,
+      raw: parsed.raw,
+      fatal,
+    });
+    return parsed;
   }
 
   private emitSeats(): void {
@@ -781,9 +811,10 @@ export class LiveRunner {
         }
       }
       this.emitSeats();
+      const parsed = this.emitError("Auto-Return Games", err);
       this.emit({
         type: "status",
-        text: `Batch auto-return failed: ${decodeRevertReason(err)}. Available in Wallet tab.`,
+        text: `Batch auto-return failed: ${parsed.summary}. Available in Wallet tab.`,
       });
     }
   }
@@ -792,8 +823,6 @@ export class LiveRunner {
     const params = this.params!;
 
     rt.status = "settling";
-    rt.lastAction = "Checking Claims";
-    this.emitSeats();
 
     // Deduplicate named kills matching CLI bot logic
     const seenKeys = new Set<string>();
@@ -806,6 +835,7 @@ export class LiveRunner {
     });
 
     if (uniqueKills.length === 0 || !rt.game.chain) {
+      this.finishedList = this.finishedList.filter((f) => f.rawId !== rt.rawId);
       const runRecord: RunRecord = {
         id: rt.shortId,
         rawId: rt.rawId,
@@ -827,9 +857,16 @@ export class LiveRunner {
         txHash: rt.lastTxHash || "0x0",
       };
       this.emit({ type: "runComplete", run: runRecord, finishedRawId: rt.rawId });
+      this.emitSeats();
       this.emit({ type: "balanceRefresh" });
       return;
     }
+
+    rt.lastAction = "Checking Claims";
+    if (!this.finishedList.some((f) => f.rawId === rt.rawId)) {
+      this.finishedList.push(rt);
+    }
+    this.emitSeats();
 
     let claimableCount = 0;
     try {
@@ -851,6 +888,7 @@ export class LiveRunner {
     }
 
     if (claimableCount === 0) {
+      this.finishedList = this.finishedList.filter((f) => f.rawId !== rt.rawId);
       const runRecord: RunRecord = {
         id: rt.shortId,
         rawId: rt.rawId,
@@ -872,6 +910,7 @@ export class LiveRunner {
         txHash: rt.lastTxHash || "0x0",
       };
       this.emit({ type: "runComplete", run: runRecord, finishedRawId: rt.rawId });
+      this.emitSeats();
       this.emit({ type: "balanceRefresh" });
       return;
     }
@@ -1030,9 +1069,10 @@ export class LiveRunner {
                     txHash: swept.txHash,
                   });
                 } catch (err) {
+                  const parsed = this.emitError("Auto-Sweep Beasts", err);
                   this.emit({
                     type: "status",
-                    text: `Auto-sweep deferred: ${decodeRevertReason(err)}`,
+                    text: `Auto-sweep deferred: ${parsed.summary}`,
                   });
                 }
               }
@@ -1041,7 +1081,8 @@ export class LiveRunner {
             this.emit({ type: "balanceRefresh" });
           } catch (err) {
             this.finishedList = this.finishedList.filter((f) => f.rawId !== rt.rawId);
-            const errMsg = decodeRevertReason(err);
+            const parsed = this.emitError("Settle & Claim", err);
+            const errMsg = parsed.summary;
             const runRecord: RunRecord = {
               id: rt.shortId,
               rawId: rt.rawId,
@@ -1214,12 +1255,14 @@ export class LiveRunner {
                 this.inFlightMintCount = 0;
                 this.emitQueueState();
                 this.emit({ type: "dticketsReady", count: batch.count });
-                const msg = decodeRevertReason(err);
+                const isFatalMint = this.seats.length === 0 && this.queue.length === 0;
+                const parsed = this.emitError("DTICKET Mint", err, isFatalMint);
+                const msg = parsed.summary;
                 this.emit({
                   type: "status",
                   text: `DTICKET mint failed: ${msg}`,
                 });
-                if (this.seats.length === 0 && this.queue.length === 0) {
+                if (isFatalMint) {
                   stopReason = `DTICKET mint failed: ${msg}`;
                   abortForError = true;
                   break;
@@ -1289,9 +1332,10 @@ export class LiveRunner {
                 usedSeatIndexes.delete(idx);
                 this.openingRawId = null;
                 this.emitQueueState();
+                const parsed = this.emitError("Open Seat", err);
                 this.emit({
                   type: "status",
-                  text: `Skipped game ${rawId.slice(-8)}: ${decodeRevertReason(err)}`,
+                  text: `Skipped game ${rawId.slice(-8)}: ${parsed.summary}`,
                 });
               }
             }
@@ -1364,7 +1408,8 @@ export class LiveRunner {
               },
             });
           } catch (err) {
-            const msg = decodeRevertReason(err);
+            const parsed = this.emitError("Local Move", err);
+            const msg = parsed.summary;
             rt.rejections += 1;
             this.pushSeatLog(rt, {
               move: rt.game.packets.length,
@@ -1413,7 +1458,8 @@ export class LiveRunner {
           receipt = await waitForReceiptDetails(params.rpcUrl, transaction_hash);
           this.rpcErrorStreak = 0;
         } catch (err) {
-          const reason = decodeRevertReason(err);
+          const parsed = this.emitError("Execute Round", err);
+          const reason = parsed.summary;
           if (batchMoves.length > 1) {
             const sim = await simulateCalls(
               params.rpcUrl,
@@ -1451,9 +1497,10 @@ export class LiveRunner {
                   this.rpcErrorStreak = 0;
                 } catch (err2) {
                   this.rpcErrorStreak += 1;
+                  const parsed2 = this.emitError("Execute Round", err2);
                   this.emit({
                     type: "status",
-                    text: `Round retry failed: ${decodeRevertReason(err2)}`,
+                    text: `Round retry failed: ${parsed2.summary}`,
                   });
                 }
               }
@@ -1524,6 +1571,17 @@ export class LiveRunner {
           rt.rejections = 0;
           rt.lastTxHash = lastTxHash;
           rt.lastAction = summarizeAction(actions);
+          if (after.over) {
+            rt.status = "settling";
+            rt.lastAction = "Run Ended";
+          } else if (
+            rt.mission === "level_grind" &&
+            after.level >= rt.targetLevel &&
+            !after.beast
+          ) {
+            rt.status = "target_reached";
+            rt.lastAction = `Target Lv. ${rt.targetLevel} Reached`;
+          }
 
           const lastMoveType = actions[actions.length - 1]?.type ?? "";
           if (before.beast && slewNamed(before, after, lastMoveType)) {
@@ -1576,11 +1634,17 @@ export class LiveRunner {
           for (let i = 0; i < toAudit.length; i++) {
             const drift = drifts[i];
             if (drift && this.seats.includes(toAudit[i])) {
+              const driftedSeat = toAudit[i];
               this.emit({
                 type: "status",
-                text: `Stopped #${toAudit[i].shortId} due to state mismatch (${drift})`,
+                text: `Stopped #${driftedSeat.shortId} due to state mismatch (${drift})`,
               });
-              this.seats.splice(this.seats.indexOf(toAudit[i]), 1);
+              this.seats.splice(this.seats.indexOf(driftedSeat), 1);
+              await this.queueDeadSeatSettlement(
+                driftedSeat,
+                `Stopped due to state mismatch (${drift})`
+              );
+              this.emitSeats();
             }
           }
         }
@@ -1619,7 +1683,8 @@ export class LiveRunner {
         stopReason = "Stopped by user";
       }
     } catch (err) {
-      stopReason = `Runner error: ${decodeRevertReason(err)}`;
+      const parsed = this.emitError("Live Runner", err, true);
+      stopReason = `Runner error: ${parsed.summary}`;
     } finally {
       if (this.pendingSettlements.length > 0 && !this.stopRequested) {
         await this.processPendingSettlements(true);
@@ -1663,6 +1728,11 @@ export class LiveRunner {
         params.destinationAddress
       ) {
         await this.flushPendingReturns();
+      }
+      for (const s of this.seats) {
+        if (s.status === "active" || s.status === "combat") {
+          s.status = "paused";
+        }
       }
       this.running = false;
       this.paused = false;
