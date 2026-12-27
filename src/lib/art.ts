@@ -1,10 +1,8 @@
 import type { DungeonMode } from "../types/agent";
 
 const ART_BASE = "https://lootsurvivor.io";
-const LOOT_DUNGEON_BEASTS_STATIC =
-  "https://cdn.jsdelivr.net/npm/@provable-games/collectables@0.11.0/images/beasts/static/regular";
-const LOOT_DUNGEON_BEASTS_ANIMATED =
-  "https://cdn.jsdelivr.net/npm/@provable-games/collectables@0.11.0/images/beasts/animated/regular";
+const LOOT_DUNGEON_BEASTS_STATIC = "/images/beasts/static/regular";
+const LOOT_DUNGEON_BEASTS_ANIMATED = "/images/beasts/animated/regular";
 
 const at = (path: string) => `${ART_BASE}${path}`;
 
