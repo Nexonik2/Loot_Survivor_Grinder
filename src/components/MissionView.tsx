@@ -1,5 +1,5 @@
 import { Info, Minus, Plus, RotateCcw, Settings2, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DUNGEON_META, GAS_PRESETS, RISK_PROFILE_PRESETS } from "../data/mockState";
 import type { SiteTheme } from "../lib/theme";
 import type {
@@ -384,6 +384,26 @@ export function MissionView({
   });
   const [showGasAdvanced, setShowGasAdvanced] = useState(false);
   const [showProfileGuide, setShowProfileGuide] = useState(false);
+  const [rpcDraft, setRpcDraft] = useState(strategy.customRpcUrl);
+  const [rpcError, setRpcError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRpcDraft(strategy.customRpcUrl);
+    setRpcError(null);
+  }, [strategy.customRpcUrl]);
+
+  const commitRpcDraft = () => {
+    const trimmed = rpcDraft.trim();
+    if (trimmed !== "" && !/^https?:\/\/.+/.test(trimmed)) {
+      setRpcError("Must start with https:// or http://");
+      return false;
+    }
+    setRpcError(null);
+    if (trimmed !== strategy.customRpcUrl) {
+      onChangeStrategy({ customRpcUrl: trimmed });
+    }
+    return true;
+  };
 
   const dungeonMeta = DUNGEON_META[selectedDungeon];
   const dungeonPolicies = strategy.policies[selectedDungeon];
@@ -855,11 +875,28 @@ export function MissionView({
             <input
               id="mission-rpc-input"
               type="text"
-              value={strategy.customRpcUrl}
-              onChange={(e) => onChangeStrategy({ customRpcUrl: e.target.value })}
+              value={rpcDraft}
+              onChange={(e) => {
+                setRpcDraft(e.target.value);
+                if (rpcError) setRpcError(null);
+              }}
+              onBlur={() => {
+                commitRpcDraft();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitRpcDraft();
+                }
+              }}
               placeholder="https://starknet-mainnet.g.alchemy.com/..."
               className={INPUT_SHARP}
             />
+            {rpcError && (
+              <span className="block font-mono-num text-[10px] text-[#ff7070]">
+                {rpcError}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto shrink-0">
@@ -871,7 +908,14 @@ export function MissionView({
             <button type="button" onClick={onGoToArena} className={`${BTN_HIGHLIGHT} w-full sm:w-auto`}>
               Go to Grind
             </button>
-            <button type="button" onClick={onSaveSettings} className={`${BTN_PRIMARY} w-full sm:w-auto`}>
+            <button
+              type="button"
+              onClick={() => {
+                if (!commitRpcDraft()) return;
+                onSaveSettings();
+              }}
+              className={`${BTN_PRIMARY} w-full sm:w-auto`}
+            >
               Save &amp; Apply Settings
             </button>
           </div>

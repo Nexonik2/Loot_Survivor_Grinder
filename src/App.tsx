@@ -25,6 +25,7 @@ import {
   mergeStrategyConfig,
 } from "./data/mockState";
 import {
+  checkAccountDeployed,
   classifyGasStatus,
   deployAutomationAccount,
   fetchAllHeldGameTokenIds,
@@ -447,21 +448,11 @@ export default function App() {
           ).catch(() => null)
         );
         const [deployed, strkRes, dticketRes, survivorRes, beastIds, allGameIds, scannedGames, destCheck] = await Promise.all([
-          isAccountDeployed(rpcUrl, session.automationAddress).catch(() => false),
-          fetchStrkBalance(rpcUrl, session.automationAddress).catch(() => ({
-            wei: 0n,
-            strk: 0,
-          })),
-          fetchDticketBalance(rpcUrl, session.automationAddress).catch(() => ({
-            wei: 0n,
-            tokens: 0,
-            whole: 0,
-          })),
-          fetchSurvivorBalance(rpcUrl, session.automationAddress).catch(() => ({
-            wei: 0n,
-            tokens: 0,
-          })),
-          fetchHeldBeastTokenIds(rpcUrl, session.automationAddress).catch(() => [] as bigint[]),
+          checkAccountDeployed(rpcUrl, session.automationAddress).catch(() => null),
+          fetchStrkBalance(rpcUrl, session.automationAddress).catch(() => null),
+          fetchDticketBalance(rpcUrl, session.automationAddress).catch(() => null),
+          fetchSurvivorBalance(rpcUrl, session.automationAddress).catch(() => null),
+          fetchHeldBeastTokenIds(rpcUrl, session.automationAddress).catch(() => null),
           allGameIdsPromise,
           scannedGamesPromise,
           session.destinationAddress
@@ -484,7 +475,9 @@ export default function App() {
               : Promise.resolve({ normalized: "", status: "empty" as const }),
         ]);
 
-        setLiveHeldBeastCount(beastIds.length);
+        if (beastIds !== null) {
+          setLiveHeldBeastCount(beastIds.length);
+        }
         if (allGameIds !== null) {
           setLiveAllHeldGameIds(allGameIds);
         }
@@ -517,20 +510,44 @@ export default function App() {
 
         const nextDest = destCheck.normalized ?? session.destinationAddress;
         const nextStatus = destCheck.status;
-        setLiveWallet((prev) => ({
-          ...prev,
-          connected: true,
-          signerType: session.signerType,
-          signerProvider: session.signerProvider,
-          signerAddress: session.signerAddress,
-          destinationAddress: nextDest,
-          destinationStatus: nextStatus,
-          burnerAddress: session.automationAddress,
-          burnerDeployed: deployed,
-          strkBalance: strkRes.strk,
-          dticketBalance: dticketRes.tokens,
-          survivorBalance: survivorRes.tokens,
-        }));
+        setLiveWallet((prev) => {
+          const sameAccount =
+            prev.burnerAddress.toLowerCase() ===
+            session.automationAddress.toLowerCase();
+          const nextDeployed =
+            sameAccount && prev.burnerDeployed
+              ? true
+              : deployed !== null
+                ? deployed
+                : sameAccount
+                  ? prev.burnerDeployed
+                  : false;
+          return {
+            ...prev,
+            connected: true,
+            signerType: session.signerType,
+            signerProvider: session.signerProvider,
+            signerAddress: session.signerAddress,
+            destinationAddress: nextDest,
+            destinationStatus: nextStatus,
+            burnerAddress: session.automationAddress,
+            burnerDeployed: nextDeployed,
+            strkBalance:
+              strkRes !== null ? strkRes.strk : sameAccount ? prev.strkBalance : 0,
+            dticketBalance:
+              dticketRes !== null
+                ? dticketRes.tokens
+                : sameAccount
+                  ? prev.dticketBalance
+                  : 0,
+            survivorBalance:
+              survivorRes !== null
+                ? survivorRes.tokens
+                : sameAccount
+                  ? prev.survivorBalance
+                  : 0,
+          };
+        });
 
         if (nextStatus !== session.destinationStatus || nextDest !== session.destinationAddress) {
           const updated: StoredAutomationSession = {
@@ -593,19 +610,18 @@ export default function App() {
   // Restore persisted strategy & IndexedDB session on mount
   useEffect(() => {
     let active = true;
-    loadStrategy()
-      .then((saved) => {
+    Promise.all([
+      loadStrategy().catch(() => null),
+      loadSession().catch(() => null),
+    ])
+      .then(([saved, session]) => {
         if (!active) return;
-        if (saved) setStrategy(mergeStrategyConfig(saved));
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setStrategyHydrated(true);
-      });
+        const mergedStrategy = saved
+          ? mergeStrategyConfig(saved)
+          : INITIAL_STRATEGY;
+        if (saved) setStrategy(mergedStrategy);
+        setStrategyHydrated(true);
 
-    loadSession()
-      .then((session) => {
-        if (!active) return;
         if (!session) {
           setChainHydrated(true);
           setHistoryHydrated(true);
@@ -642,16 +658,17 @@ export default function App() {
           .finally(() => {
             if (active) setHistoryHydrated(true);
           });
-        void refreshLiveChainState(session, INITIAL_STRATEGY.customRpcUrl).then(
+        void refreshLiveChainState(session, mergedStrategy.customRpcUrl).then(
           () => {
             if (active) {
-              void runClaimsScan(session, INITIAL_STRATEGY.customRpcUrl, true);
+              void runClaimsScan(session, mergedStrategy.customRpcUrl, true);
             }
           }
         );
       })
       .catch(() => {
         if (active) {
+          setStrategyHydrated(true);
           setChainHydrated(true);
           setHistoryHydrated(true);
         }

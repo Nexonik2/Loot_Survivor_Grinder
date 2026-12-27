@@ -193,18 +193,57 @@ export async function waitForInclusion(
   await waitForInclusionWithEvents(rpcUrl, txHash, timeoutMs);
 }
 
+function isContractNotFoundError(err: unknown): boolean {
+  const obj =
+    typeof err === "object" && err !== null ? (err as Record<string, unknown>) : null;
+  const baseError =
+    obj && typeof obj.baseError === "object" && obj.baseError !== null
+      ? (obj.baseError as Record<string, unknown>)
+      : null;
+  const baseData =
+    baseError && typeof baseError.data === "object" && baseError.data !== null
+      ? (baseError.data as Record<string, unknown>)
+      : null;
+  const objData =
+    obj && typeof obj.data === "object" && obj.data !== null
+      ? (obj.data as Record<string, unknown>)
+      : null;
+  const codes = [
+    obj?.code,
+    baseError?.code,
+    baseData?.code,
+    objData?.code,
+  ];
+  if (codes.some((c) => c === 20 || c === "20")) {
+    return true;
+  }
+  const text = [
+    err instanceof Error ? err.message : String(err),
+    typeof baseError?.message === "string" ? baseError.message : "",
+  ].join(" ");
+  return /(contract not found|is not deployed|CONTRACT_NOT_FOUND)/i.test(text);
+}
+
+export async function checkAccountDeployed(
+  rpcUrl: string,
+  address: string
+): Promise<boolean | null> {
+  const norm = normalizeStarknetAddress(address);
+  if (!norm) return false;
+  try {
+    await withRpcRetry(() => createProvider(rpcUrl).getClassHashAt(norm));
+    return true;
+  } catch (err) {
+    if (isContractNotFoundError(err)) return false;
+    return null;
+  }
+}
+
 export async function isAccountDeployed(
   rpcUrl: string,
   address: string
 ): Promise<boolean> {
-  const norm = normalizeStarknetAddress(address);
-  if (!norm) return false;
-  try {
-    await createProvider(rpcUrl).getClassHashAt(norm);
-    return true;
-  } catch {
-    return false;
-  }
+  return (await checkAccountDeployed(rpcUrl, address)) === true;
 }
 
 export function deriveLootSurvivorAccountAddress(evmAddress: string): string | null {
